@@ -83,7 +83,8 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 - MCP accepts up to three public HTTPS image URLs per post/idea. The editor displays these URLs as image previews.
 - Binary file upload from a chat/device is not implemented. A client must provide a public HTTPS URL; a private ChatGPT attachment or temporary sandbox link is not automatically transferred.
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
-- OAuth for ChatGPT is not implemented.\n- Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
+- OAuth for ChatGPT is not implemented.
+- Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
 - Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot.
 - The server does not expose delete tools.
 
