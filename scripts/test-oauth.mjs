@@ -112,6 +112,12 @@ try {
   assert.equal(resourceMetadata.resource, resource);
   assert.deepEqual(resourceMetadata.authorization_servers, [base]);
 
+  const invalidRegistration = await handleOAuthRequest(new Request(`${base}/oauth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redirect_uris: ['javascript:alert(1)'], grant_types: ['authorization_code'], response_types: ['code'] }),
+  }), env);
+  assert.equal(invalidRegistration.status, 400, 'untrusted redirect URI schemes must be rejected');
+
   const redirectUri = 'https://chatgpt.com/connector/oauth/test-callback';
   const registration = await handleOAuthRequest(new Request(`${base}/oauth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -127,6 +133,11 @@ try {
     state: 'state-value-123', resource, scope: 'planner:read planner:write offline_access',
     code_challenge: challenge, code_challenge_method: 'S256',
   });
+  const tamperedRedirect = new URLSearchParams(authParams);
+  tamperedRedirect.set('redirect_uri', 'https://attacker.example/callback');
+  const rejectedRedirect = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${tamperedRedirect}`), env);
+  assert.equal(rejectedRedirect.status, 400, 'authorization must reject a redirect URI not registered for the client');
+
   const authPage = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${authParams}`), env);
   assert.equal(authPage.status, 200);
   assert.match(await authPage.text(), /Подключение Art Content Planner/);
@@ -145,6 +156,12 @@ try {
   assert.ok(code);
 
   const exchangeParams = new URLSearchParams({ grant_type: 'authorization_code', client_id: client.client_id, code, redirect_uri: redirectUri, code_verifier: verifier, resource });
+  const wrongVerifierParams = new URLSearchParams(exchangeParams);
+  wrongVerifierParams.set('code_verifier', 'wrong-verifier-value-that-is-long-enough-to-pass-basic-validation');
+  const wrongVerifier = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: wrongVerifierParams.toString(),
+  }), env);
+  assert.equal(wrongVerifier.status, 400, 'PKCE verifier mismatch must reject token exchange without consuming the code');
   const exchanged = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: exchangeParams.toString(),
   }), env);
@@ -156,6 +173,10 @@ try {
   const identity = await authenticateOAuthAccessToken(db, tokens.access_token, resource);
   assert.deepEqual(identity.scopes, ['planner:read', 'planner:write', 'offline_access']);
   assert.equal(identity.userId, 17);
+  const replayedCode = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: exchangeParams.toString(),
+  }), env);
+  assert.equal(replayedCode.status, 400, 'authorization codes must be single-use');
   assert.equal(await authenticateOAuthAccessToken(db, tokens.access_token, `${base}/other`), null);
 
   const refreshParams = new URLSearchParams({ grant_type: 'refresh_token', client_id: client.client_id, refresh_token: tokens.refresh_token, resource });
