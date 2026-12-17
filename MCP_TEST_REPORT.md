@@ -1,8 +1,9 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest verified implementation commit:** 1c6e0b6672f7363283777ed6a01d9dbe10a6247e  
-**GitHub Actions:** PASS — [run #158](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50114503317)  
+**Latest implementation commit:** d799accb5d72fd9893d27e37556e0238bc361936  
+**Last completed GitHub Actions run:** PASS — [run #199](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50119116536), on the immediately preceding implementation commit.  
+**Latest security regression changes:** CI pending for commit d799accb5d72fd9893d27e37556e0238bc361936.  
 **Runtime:** Node.js 22
 
 ## Implemented
@@ -44,15 +45,15 @@ GitHub Actions run #147 passed all quality steps on the Stage 3 branch:
 4. MCP regression suite
 5. Vite production build
 
-The MCP regression suite covers protocol initialization, discovery of all eleven tools, JSON-RPC tool calls, create/update post, create idea, account isolation, image signature/MIME validation, attachment and duplicate prevention, private-IP URL rejection, idempotent retries, idempotency-key payload mismatch, origin policy, malformed JSON, protocol headers, unsupported methods, input validation, revision conflicts, rate limiting, snapshot preservation and token revocation.
+The MCP regression suite covers protocol initialization, discovery of all eleven tools, JSON-RPC tool calls, create/update post, create idea, account isolation, image signature/MIME validation, attachment and duplicate prevention, loopback/private/public IPv4 literal URL rejection (including non-dotted numeric host notation), idempotent retries, idempotency-key payload mismatch, origin policy, malformed JSON, protocol headers, unsupported methods, input validation, revision conflicts, rate limiting, snapshot preservation and token revocation.
 
 ## Database and deployment safety
 
-- No D1 schema change was introduced by Stage 3; no migration was added or applied.
-- No Cloudflare database was queried or modified during this stage.
-- No Worker deployment was performed.
-- Existing art-content-planner-db and all PlantCare databases remain untouched.
-- Before any future deployment or database operation, re-verify the ART Worker binding and exact D1 ID against the live Cloudflare account.
+- No D1 schema change was introduced by Stage 3; no migration was applied during that stage.
+- A later read-only live verification on 2026-12-17 confirmed the target Worker binding `DB` points to `art-content-planner-db` with database ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983` in account `1055f3d6bec0a23df877a926d829209e`.
+- The verified D1 migration ledger contains `0001_initial.sql` and `0002_mcp_tokens.sql`; `0003_mcp_oauth.sql` is still pending.
+- The deployed Worker version is older than the current branch. No migration or deployment has been performed.
+- Before any future deployment or database operation, re-verify the Cloudflare account, Worker binding and exact D1 ID against the live account.
 
 ## Remaining release checks
 
@@ -88,5 +89,5 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - Deploy only after CI and security review; no Worker deployment or production MCP test has been performed.
 - Complete a real OAuth connection in an eligible ChatGPT workspace and verify account isolation with a dedicated test account.
 
-**Stage 4 code implementation and CI: PASS.**  
-**Production release: NOT YET VERIFIED** — the migration has not been applied, the Worker has not been deployed, and a real ChatGPT OAuth connection has not been tested.
+**Stage 4 code implementation: PASS on the last completed CI run #199 before the latest IPv4-literal URL hardening.** The newest security regression commit is awaiting CI.  
+**Production release: NOT YET VERIFIED** — the migration has not been applied, the Worker has not been deployed from this branch, and a real ChatGPT OAuth connection has not been tested.
