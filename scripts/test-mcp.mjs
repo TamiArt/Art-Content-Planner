@@ -127,8 +127,8 @@ try {
 
   const secondToken = await createMcpToken(db, 84, 'second-account');
   const secondAccountRead = await callWithToken(secondToken.token, { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'list_ideas', arguments: {} } });
-  assert.equal(secondAccountRead.body.result.structuredContent.length, 1);
-  assert.equal(secondAccountRead.body.result.structuredContent[0].id, 'private-to-user-84', 'a token must read only its own account snapshot');
+  assert.equal(secondAccountRead.body.result.structuredContent.result.length, 1);
+  assert.equal(secondAccountRead.body.result.structuredContent.result[0].id, 'private-to-user-84', 'a token must read only its own account snapshot');
   const crossAccountWrite = await callWithToken(secondToken.token, { jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'unauthorized overwrite' } } } });
   assert.equal(crossAccountWrite.body.result.isError, true, 'a token must not update another account post');
   assert.equal(JSON.parse(db.snapshots.get(84).payload).posts.length, 0);
