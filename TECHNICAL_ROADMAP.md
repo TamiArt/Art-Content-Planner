@@ -46,7 +46,8 @@
 ### P3 — AI-клиенты и Settings
 - [x] Gemini CLI: Streamable HTTP и Bearer; команда подключения добавлена в Settings и MCP_CONNECTOR.md.
 - [x] Claude Code: remote HTTP MCP и Bearer header подтверждены официальной документацией; команда добавлена в Settings и MCP_CONNECTOR.md.
-- [ ] Проверить реальное подключение Gemini CLI и Claude Code в CLI пользователя.\n- [ ] Manus: проверить конфигурацию custom remote MCP URL + Authorization Bearer header; выполнить tools/list, read и write smoke tests.
+- [ ] Проверить реальное подключение Gemini CLI и Claude Code в CLI пользователя.
+- [ ] Manus: проверить конфигурацию custom remote MCP URL + Authorization Bearer header; выполнить tools/list, read и write smoke tests.
 - [ ] ChatGPT: OAuth 2.1 и custom MCP connection; Free plan не поддерживает custom remote MCP connection по текущей справке OpenAI.
 - [x] Settings: endpoint, создание/отзыв credentials, инструкции подключения, статус последнего доступа.
 - [ ] Проверить отдельно каждый клиент; не заявлять совместимость до реального теста.
@@ -74,7 +75,8 @@
 
 - **Gemini CLI:** официальная документация подтверждает Streamable HTTP и custom HTTP headers, включая Bearer token. Это подходящий первый клиент.
 - **ChatGPT:** custom MCP connection поддерживает Streamable HTTP и OAuth; актуальная справка указывает доступность custom MCP connections на Business и Enterprise/Edu. На текущем Free аккаунте пользователя подключение может быть недоступно — не обещать, пока это не проверено в интерфейсе.
-- **Claude Code:** поддержка удалённого HTTP MCP и Bearer header подтверждена официальной документацией; реальное подключение пользователя ещё требует проверки.\n- **Manus:** официальная документация подтверждает custom remote MCP server по URL и импорт JSON-конфигурации. Наш Streamable HTTP endpoint подходит по транспортному типу. Однако публичная инструкция Manus не уточняет настройку произвольного HTTP Authorization header; Bearer auth handshake и фактический вызов tools необходимо проверить. До этого Manus считается transport-compatible, но не end-to-end verified.
+- **Claude Code:** поддержка удалённого HTTP MCP и Bearer header подтверждена официальной документацией; реальное подключение пользователя ещё требует проверки.
+- **Manus:** официальная документация подтверждает custom remote MCP server по URL и импорт JSON-конфигурации. Наш Streamable HTTP endpoint подходит по транспортному типу. Однако публичная инструкция Manus не уточняет настройку произвольного HTTP Authorization header; Bearer auth handshake и фактический вызов tools необходимо проверить. До этого Manus считается transport-compatible, но не end-to-end verified.
 - Единый сервер может обслуживать клиентов по одному MCP endpoint; различаться может способ настройки auth на стороне клиента.
 - Instagram auto-publishing не входит в MVP. MCP сначала управляет контентом внутри планнера.
 
