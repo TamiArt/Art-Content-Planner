@@ -206,6 +206,12 @@ const isSafeImageList = (value: unknown): value is string[] =>
 const isTime = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 
+const readLimit = (value: unknown): number => {
+  if (value === undefined) return 50;
+  if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 100) throw new Error('limit must be an integer from 1 to 100.');
+  return Number(value);
+};
+
 const toolResult = (value: unknown) => ({
   content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
   structuredContent: isObject(value) ? value : { result: value },
@@ -244,6 +250,10 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   }
 
   if (name === 'list_posts') {
+    if (args.date_from !== undefined && !isDate(args.date_from)) throw new Error('date_from must use YYYY-MM-DD.');
+    if (args.date_to !== undefined && !isDate(args.date_to)) throw new Error('date_to must use YYYY-MM-DD.');
+    if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
+    const limit = readLimit(args.limit);
     const { data } = await readSnapshot(db, userId);
     const posts = (data.posts as Record<string, unknown>[])
       .filter((post) => !args.status || post.status === args.status)
@@ -251,21 +261,22 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       .filter((post) => !args.date_from || (typeof post.date === 'string' && post.date >= String(args.date_from)))
       .filter((post) => !args.date_to || (typeof post.date === 'string' && post.date <= String(args.date_to)))
       .sort((a, b) => `${a.date ?? ''} ${a.time ?? ''}`.localeCompare(`${b.date ?? ''} ${b.time ?? ''}`));
-    return posts.slice(0, Math.min(Number(args.limit) || 50, 100));
+    return posts.slice(0, limit);
   }
 
   if (name === 'list_ideas') {
+    const limit = readLimit(args.limit);
     const { data } = await readSnapshot(db, userId);
-    return (data.ideas as unknown[]).slice(0, Math.min(Number(args.limit) || 50, 100));
+    return (data.ideas as unknown[]).slice(0, limit);
   }
 
   if (name === 'create_post') {
     const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
-    if (!topic) throw new Error('topic is required.');
+    if (!topic || topic.length > 300) throw new Error('topic is required and must be at most 300 characters.');
     if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
     if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
     if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
-    for (const key of ['idea', 'caption', 'visual_scenario', 'cta']) if (args[key] !== undefined && typeof args[key] !== 'string') throw new Error(`${key} must be text.`);
+    for (const [key, max] of [['idea', 10000], ['caption', 20000], ['visual_scenario', 10000], ['cta', 2000]] as const) if (args[key] !== undefined && (typeof args[key] !== 'string' || args[key].length > max)) throw new Error(`${key} must be text within the allowed length.`);
     if (args.format !== undefined && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'].includes(String(args.format))) throw new Error('Unsupported post format.');
     if (args.status !== undefined && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(String(args.status))) throw new Error('Unsupported post status.');
     if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
@@ -289,7 +300,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
 
   if (name === 'update_post') {
     const postId = typeof args.post_id === 'string' ? args.post_id : '';
-    if (!postId || !isObject(args.updates)) throw new Error('post_id and updates are required.');
+    if (!postId || !isObject(args.updates) || Object.keys(args.updates).length === 0) throw new Error('post_id and a non-empty updates object are required.');
     const updates = args.updates;
     const { row, data } = await readSnapshot(db, userId);
     const posts = data.posts as Record<string, unknown>[];
@@ -311,6 +322,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       if (key === 'media_urls' && !isSafeImageList(value)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
       if (key === 'status' && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'].includes(String(value))) throw new Error('Unsupported post status.');
       if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
+      if (key === 'format' && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow', 'Instagram Highlights'].includes(String(value))) throw new Error('Unsupported post format.');
       post[field] = value;
     }
     if ((Object.prototype.hasOwnProperty.call(updates, 'date') || Object.prototype.hasOwnProperty.call(updates, 'time')) && !Object.prototype.hasOwnProperty.call(updates, 'status')) post.status = 'scheduled';
@@ -320,7 +332,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
 
   if (name === 'create_idea') {
     const title = typeof args.title === 'string' ? args.title.trim() : '';
-    if (!title) throw new Error('title is required.');
+    if (!title || title.length > 300) throw new Error('title is required and must be at most 300 characters.');
     if (args.description !== undefined && (typeof args.description !== 'string' || args.description.length > 10000)) throw new Error('description must be text within the allowed length.');
     if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use a real calendar date in YYYY-MM-DD format.');
     if (args.planned_time !== undefined && !isTime(args.planned_time)) throw new Error('planned_time must use HH:mm.');
