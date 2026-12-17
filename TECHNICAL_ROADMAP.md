@@ -66,6 +66,7 @@
 - [x] Добавить protocol regression tests на initialize → tools/list → tools/call, invalid requests, unsupported methods, malformed JSON, invalid arguments, protocol-version headers и revision conflicts.
 - [x] Проверить размер MCP-исходников и тестов: каждый файл существенно меньше лимита 1 500 строк.
 - [ ] Добавить обязательный TypeScript typecheck в CI и исправить выявленные ошибки.
+- [ ] Разобрать npm audit summary из CI: 11 уязвимостей (1 low, 3 moderate, 5 high, 2 critical); определить production impact и обновить уязвимые зависимости без регрессий.
 - [x] Проверить SQL migration статически: идемпотентные CREATE IF NOT EXISTS, foreign key, индексы и атомарный лимит 10 активных токенов на пользователя; добавлены regression assertions. [ ] Применить и проверить migration на удалённой D1 (это требует доступа к Cloudflare).
 - [x] Добавить тесты изоляции двух аккаунтов: токен второго аккаунта не читает и не меняет записи первого; проверяются token ownership при revoke, rate limiting и D1-level active-token cap.
 - [x] Проверить write tools на сохранение остальных коллекций и tombstones; тестируется revision conflict без перезаписи конкурентного изменения.
