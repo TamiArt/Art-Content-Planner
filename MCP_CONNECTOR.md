@@ -122,6 +122,10 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 - The MCP endpoint is not a public anonymous API.
 
 
+## Test report
+
+Repository CI and MCP regression coverage: [MCP_TEST_REPORT.md](./MCP_TEST_REPORT.md). The report separates code/CI checks from external deployment and client tests that still require user-side access.
+
 ## Current external verification references
 
 - Gemini CLI remote HTTP headers and OAuth support: https://geminicli.com/docs/tools/mcp-server/ and https://geminicli.com/docs/reference/configuration/. Claude Code remote HTTP + Bearer header: https://code.claude.com/docs/en/mcp.
