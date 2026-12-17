@@ -76,5 +76,6 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 - Use a separate token per client and revoke unused/lost tokens.
 - Tokens are 256-bit random secrets; only SHA-256 hashes are stored.
 - Maximum 10 active tokens per account.
+- Maximum 60 requests per minute per token; excess requests receive HTTP 429.
 - Origin is checked when present. Add additional trusted browser origins only through the Worker `MCP_ALLOWED_ORIGINS` variable.
 - The MCP endpoint is not a public anonymous API.
