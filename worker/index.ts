@@ -4,6 +4,7 @@ interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T>(): Promise<T | null>;
   run(): Promise<{ meta?: { changes?: number } }>;
+  all<T>(): Promise<{ results: T[] }>;
 }
 
 interface D1Database {
