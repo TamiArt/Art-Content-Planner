@@ -146,7 +146,7 @@ try {
   assert.equal(imageUpload.body.result.structuredContent.uploaded, true, 'a valid raster image should attach to an owned post');
   const imageRetry = await call({ jsonrpc: '2.0', id: 54, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });
   assert.equal(imageRetry.body.result.structuredContent.duplicate, true, 'uploading the same image twice must not create duplicate attachments');
-  assert.equal(JSON.parse(db.snapshot.payload).posts[0].mediaUrls.length, 1);
+  assert.equal(JSON.parse(db.snapshot.payload).posts[0].mediaUrls.length, 2, 'one uploaded image is appended alongside the existing external image');
   const spoofedImage = await call({ jsonrpc: '2.0', id: 55, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/svg+xml', image_base64: tinyPng } } });
   assert.equal(spoofedImage.body.result.isError, true, 'SVG and unsupported MIME types must be rejected');
   const privateImageUrl = await call({ jsonrpc: '2.0', id: 56, method: 'tools/call', params: { name: 'create_post', arguments: { topic: 'Private URL test', media_urls: ['https://127.0.0.1/image.png'] } } });
