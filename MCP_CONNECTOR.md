@@ -115,7 +115,7 @@ Legacy per-client Bearer tokens remain supported for existing MCP clients. OAuth
 
 OpenAI currently documents custom MCP server setup through Plugins → Add custom MCP server, with either a public HTTPS URL or a Secure MCP Tunnel and a separate authentication setting. ChatGPT plan/workspace eligibility must be checked in the user's current UI; code-level OAuth support does not itself grant access to the feature. See https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt and https://developers.openai.com/plugins/build/auth.
 
-**Verification status:** OAuth endpoints and regression tests are being implemented on this branch. No D1 migration has been applied, no Worker has been deployed, and no live ChatGPT connection has been verified.
+**Verification status:** OAuth implementation, regression suite and Vite build pass GitHub Actions run #194. No D1 migration has been applied, no Worker has been deployed, and no live ChatGPT connection has been verified.
 
 ## Deploy and migrate
 
