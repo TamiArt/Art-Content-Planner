@@ -98,6 +98,9 @@ export async function revokeMcpToken(db: McpDatabase, userId: number, id: string
 }
 
 const toolDefinitions = [
+  { name: 'list_paintings', description: 'List paintings from the connected account portfolio.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
+  { name: 'list_services', description: 'List artist services configured in the planner.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
+  { name: 'list_campaigns', description: 'List content campaigns; optionally filter by status.', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['draft', 'active', 'completed'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   {
     name: 'get_planner_overview',
     description: 'Get counts of posts, ideas, paintings, services and campaigns in the connected Art Content Planner account.',
@@ -125,6 +128,7 @@ const toolDefinitions = [
       required: ['topic'],
       properties: {
         topic: { type: 'string', minLength: 1, maxLength: 300 },
+        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
         idea: { type: 'string', maxLength: 10000 },
         caption: { type: 'string', maxLength: 20000 },
         visual_scenario: { type: 'string', maxLength: 10000 },
@@ -178,6 +182,7 @@ const toolDefinitions = [
       type: 'object', required: ['title'],
       properties: {
         title: { type: 'string', minLength: 1, maxLength: 300 },
+        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
         description: { type: 'string', maxLength: 10000 },
         tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
         images: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
@@ -197,11 +202,53 @@ const isDate = (value: unknown): value is string => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 
+const isSafeImageUrl = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+    const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, '');
+    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
+        host === 'metadata.google.internal' || host === '169.254.169.254' ||
+        /^(127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|0\\.)/.test(host) ||
+        host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
+    return true;
+  } catch { return false; }
+};
+
 const isSafeImageList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.length <= 3 && value.every((item) =>
-    typeof item === 'string' && item.length <= 2048 && item.startsWith('https://') &&
-    (() => { try { return new URL(item).protocol === 'https:'; } catch { return false; } })(),
-  );
+  Array.isArray(value) && value.length <= 3 && value.every(isSafeImageUrl);
+
+const validateIdempotencyKey = (value: unknown): string | null => {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(value)) throw new Error('idempotency_key must be 8-128 characters using letters, numbers, dot, underscore, colon or hyphen.');
+  return value;
+};
+
+const stableJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (isObject(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  return JSON.stringify(value);
+};
+
+const idempotencyFingerprint = (args: Record<string, unknown>) => {
+  const { idempotency_key: _ignored, ...payload } = args;
+  return sha256(stableJson(payload));
+};
+
+const readIdempotency = async (data: Record<string, unknown>, tool: string, key: string, args: Record<string, unknown>) => {
+  const store = isObject(data.mcpIdempotency) ? data.mcpIdempotency : {};
+  const previous = store[`${tool}:${key}`];
+  if (!previous) return null;
+  if (!isObject(previous) || previous.fingerprint !== await idempotencyFingerprint(args)) throw new Error('IDEMPOTENCY_KEY_REUSED: this key was already used with different arguments.');
+  return previous.result ?? null;
+};
+
+const writeIdempotency = async (data: Record<string, unknown>, tool: string, key: string, args: Record<string, unknown>, result: unknown) => {
+  const store = isObject(data.mcpIdempotency) ? data.mcpIdempotency : {};
+  store[`${tool}:${key}`] = { fingerprint: await idempotencyFingerprint(args), result };
+  data.mcpIdempotency = Object.fromEntries(Object.entries(store).slice(-200));
+};
 
 const isTime = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -264,6 +311,14 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     return posts.slice(0, limit);
   }
 
+  if (name === 'list_paintings' || name === 'list_services' || name === 'list_campaigns') {
+    const limit = readLimit(args.limit);
+    const { data } = await readSnapshot(db, userId);
+    const key = name === 'list_paintings' ? 'paintings' : name === 'list_services' ? 'services' : 'campaigns';
+    const rows = Array.isArray(data[key]) ? data[key] as Record<string, unknown>[] : [];
+    return (name === 'list_campaigns' && args.status ? rows.filter((item) => item.status === args.status) : rows).slice(0, limit);
+  }
+
   if (name === 'list_ideas') {
     const limit = readLimit(args.limit);
     const { data } = await readSnapshot(db, userId);
@@ -282,6 +337,11 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
     if (args.media_urls !== undefined && !isSafeImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
     const { row, data } = await readSnapshot(db, userId);
+    const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
+    if (idempotencyKey) {
+      const previous = await readIdempotency(data, name, idempotencyKey, args);
+      if (previous) return previous;
+    }
     const id = crypto.randomUUID();
     const post = {
       id, date: args.date ?? '', time: args.time ?? '12:00',
@@ -294,8 +354,10 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       aiResponse: args.caption ?? '', status: args.status ?? (args.date ? 'scheduled' : 'text-ready'),
     };
     (data.posts as unknown[]).push(post);
+    const result = { post };
+    if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
     const saved = await saveSnapshot(db, userId, row, data);
-    return { post, ...saved };
+    return { ...result, ...saved };
   }
 
   if (name === 'update_post') {
@@ -339,6 +401,11 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 30 || args.tags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('tags must contain up to 30 text values.');
     if (args.images !== undefined && !isSafeImageList(args.images)) throw new Error('images must contain up to three public HTTPS image URLs.');
     const { row, data } = await readSnapshot(db, userId);
+    const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
+    if (idempotencyKey) {
+      const previous = await readIdempotency(data, name, idempotencyKey, args);
+      if (previous) return previous;
+    }
     const idea = {
       id: crypto.randomUUID(), createdAt: new Date().toISOString(), title,
       description: args.description ?? '',
@@ -348,8 +415,10 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       ...(args.planned_time ? { plannedTime: args.planned_time } : {}),
     };
     (data.ideas as unknown[]).unshift(idea);
+    const result = { idea };
+    if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
     const saved = await saveSnapshot(db, userId, row, data);
-    return { idea, ...saved };
+    return { ...result, ...saved };
   }
 
   throw new Error(`Unknown tool: ${name}`);
