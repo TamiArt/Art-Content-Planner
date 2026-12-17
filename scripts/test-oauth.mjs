@@ -19,7 +19,7 @@ const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-
 const digest = async (value) => new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
 
 class OAuthDbStatement {
-  constructor(db, query) { this.db = db; this.query = query.replace(/\\s+/g, ' ').trim(); this.values = []; }
+  constructor(db, query) { this.db = db; this.query = query.replace(/\s+/g, ' ').trim(); this.values = []; }
   bind(...values) { this.values = values; return this; }
   async first() {
     const q = this.query;
