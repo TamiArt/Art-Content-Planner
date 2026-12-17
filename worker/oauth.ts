@@ -100,8 +100,15 @@ const authErrorRedirect = (uri: string, state: string, issuer: string, error: st
 };
 
 async function registerClient(request: Request, env: OAuthEnv) {
+  const contentLength = Number(request.headers.get('Content-Length') ?? 0);
+  if (contentLength > 16_384) return json({ error: 'invalid_client_metadata' }, 413);
   let body: Record<string, unknown>;
-  try { body = await request.json() as Record<string, unknown>; } catch { return json({ error: 'invalid_client_metadata' }, 400); }
+  try {
+    const raw = await request.text();
+    if (raw.length > 16_384) return json({ error: 'invalid_client_metadata' }, 413);
+    body = JSON.parse(raw) as Record<string, unknown>;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid client metadata');
+  } catch { return json({ error: 'invalid_client_metadata' }, 400); }
   const redirects = body.redirect_uris;
   const grantTypes = Array.isArray(body.grant_types) ? body.grant_types : ['authorization_code'];
   const responseTypes = Array.isArray(body.response_types) ? body.response_types : ['code'];
