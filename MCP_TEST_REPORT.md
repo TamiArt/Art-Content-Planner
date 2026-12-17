@@ -66,7 +66,7 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 **Stage 3 code implementation and CI: PASS.**  
 **Production release: NOT YET VERIFIED** until the Worker is deployed intentionally and live tests are completed.
 
-## Stage 4 — ChatGPT OAuth authorization (in progress)
+## Stage 4 — ChatGPT OAuth authorization (implementation complete; release pending)
 
 ### Implemented in the branch
 
@@ -82,7 +82,7 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 ### Security and release checks still pending
 
 - The first CI run for the initial OAuth implementation failed at TypeScript typecheck due to a Web Crypto salt type mismatch. The type was corrected. **GitHub Actions run #194 (commit `ce1155ce`) passed TypeScript typecheck, all regression tests (including the OAuth suite), and the Vite production build.**
-- OAuth login attempts are throttled by a hashed email/IP identifier (eight failures lock the identifier for 15 minutes); dynamic client registration is capped at 20 registrations per source IP per 24 hours. These controls still require live operational validation.
+- OAuth login attempts are throttled by a hashed email/IP identifier (eight failures lock the identifier for 15 minutes). These controls still require live operational validation.
 - DCR registration is limited to 20 registrations per source IP per 24 hours. Expired authorization codes, access tokens, refresh tokens, and stale login-attempt records are pruned during registration/token operations. Live operational behavior still requires post-deployment validation.
 - Apply migration `0003_mcp_oauth.sql` only after re-verifying the exact ART CONTENT PLANNER Worker binding and D1 database ID. No database operation has been performed in this stage.
 - Deploy only after CI and security review; no Worker deployment or production MCP test has been performed.
