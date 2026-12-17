@@ -111,10 +111,15 @@ async function registerClient(request: Request, env: OAuthEnv) {
       (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== 'none')) {
     return json({ error: 'invalid_client_metadata' }, 400);
   }
+  const sourceIp = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const sourceHash = await sha256(sourceIp);
+  const registrations = await env.DB.prepare('SELECT COUNT(*) AS count FROM oauth_clients WHERE registration_source_hash = ? AND created_at > ?')
+    .bind(sourceHash, new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()).first<{ count: number }>();
+  if ((registrations?.count ?? 0) >= 20) return json({ error: 'registration_rate_limited' }, 429);
   const clientId = `acp_client_${randomToken(24)}`;
   const name = typeof body.client_name === 'string' ? body.client_name.trim().slice(0, 100) : 'MCP client';
-  await env.DB.prepare('INSERT INTO oauth_clients(client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(clientId, name || 'MCP client', JSON.stringify(redirects), JSON.stringify(grantTypes), JSON.stringify(responseTypes), 'none', new Date().toISOString()).run();
+  await env.DB.prepare('INSERT INTO oauth_clients(client_id, client_name, registration_source_hash, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(clientId, name || 'MCP client', sourceHash, JSON.stringify(redirects), JSON.stringify(grantTypes), JSON.stringify(responseTypes), 'none', new Date().toISOString()).run();
   return json({ client_id: clientId, client_name: name || 'MCP client', redirect_uris: redirects, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }, 201);
 }
 
@@ -143,11 +148,26 @@ async function authorize(request: Request, env: OAuthEnv) {
   const email = (params.get('email') ?? '').trim().toLowerCase();
   const password = params.get('password') ?? '';
   if (params.get('consent') !== 'yes') return page(params, 'Для продолжения необходимо подтвердить разрешение.');
+  const sourceIp = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const attemptKey = await sha256(`${email}:${sourceIp}`);
+  const now = Date.now();
+  const attempt = await env.DB.prepare('SELECT window_started_at, attempt_count, locked_until FROM oauth_login_attempts WHERE identifier_hash = ?')
+    .bind(attemptKey).first<{ window_started_at: number; attempt_count: number; locked_until: number | null }>();
+  if (attempt?.locked_until && attempt.locked_until > now) return page(params, 'Слишком много неудачных попыток. Подожди 15 минут и попробуй снова.');
   const user = await env.DB.prepare('SELECT id, password_hash FROM users WHERE email = ?').bind(email)
     .first<{ id: number; password_hash: string }>();
   if (!user || password.length < 8 || !(await verifyPassword(password, user.password_hash, env.AUTH_SECRET))) {
+    if (!attempt || attempt.window_started_at <= now - 15 * 60 * 1000) {
+      await env.DB.prepare('INSERT INTO oauth_login_attempts(identifier_hash, window_started_at, attempt_count, locked_until) VALUES (?, ?, 1, NULL) ON CONFLICT(identifier_hash) DO UPDATE SET window_started_at = excluded.window_started_at, attempt_count = 1, locked_until = NULL')
+        .bind(attemptKey, now).run();
+    } else {
+      const nextCount = attempt.attempt_count + 1;
+      await env.DB.prepare('UPDATE oauth_login_attempts SET attempt_count = ?, locked_until = ? WHERE identifier_hash = ?')
+        .bind(nextCount, nextCount >= 8 ? now + 15 * 60 * 1000 : null, attemptKey).run();
+    }
     return page(params, 'Не удалось войти. Проверь почту и пароль.');
   }
+  await env.DB.prepare('DELETE FROM oauth_login_attempts WHERE identifier_hash = ?').bind(attemptKey).run();
   const code = randomToken(32);
   const codeHash = await sha256(code);
   const expiresAt = Date.now() + CODE_TTL * 1000;
@@ -162,15 +182,19 @@ async function authorize(request: Request, env: OAuthEnv) {
 
 async function issueTokens(env: OAuthEnv, userId: number, clientId: string, resource: string, scope: string, familyId = randomToken(16)) {
   const accessToken = `acp_at_${randomToken()}`;
-  const refreshToken = `acp_rt_${randomToken()}`;
   const now = new Date();
   const accessExpires = now.getTime() + ACCESS_TTL * 1000;
-  const refreshExpires = now.getTime() + REFRESH_TTL * 1000;
-  await env.DB.prepare('INSERT INTO oauth_access_tokens(token_hash, user_id, client_id, resource, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(await sha256(accessToken), userId, clientId, resource, scope, accessExpires, now.toISOString()).run();
-  await env.DB.prepare('INSERT INTO oauth_refresh_tokens(token_hash, user_id, client_id, resource, scope, family_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(await sha256(refreshToken), userId, clientId, resource, scope, familyId, refreshExpires, now.toISOString()).run();
-  return { access_token: accessToken, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refreshToken, scope };
+  await env.DB.prepare('INSERT INTO oauth_access_tokens(token_hash, user_id, client_id, resource, scope, expires_at, created_at, family_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(await sha256(accessToken), userId, clientId, resource, scope, accessExpires, now.toISOString(), familyId).run();
+  const issued: Record<string, unknown> = { access_token: accessToken, token_type: 'Bearer', expires_in: ACCESS_TTL, scope };
+  if (parseScopes(scope).includes('offline_access')) {
+    const refreshToken = `acp_rt_${randomToken()}`;
+    const refreshExpires = now.getTime() + REFRESH_TTL * 1000;
+    await env.DB.prepare('INSERT INTO oauth_refresh_tokens(token_hash, user_id, client_id, resource, scope, family_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(await sha256(refreshToken), userId, clientId, resource, scope, familyId, refreshExpires, now.toISOString()).run();
+    issued.refresh_token = refreshToken;
+  }
+  return issued;
 }
 
 async function token(request: Request, env: OAuthEnv) {
@@ -208,15 +232,15 @@ async function token(request: Request, env: OAuthEnv) {
     if (record.used_at) {
       await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
         .bind(new Date().toISOString(), record.family_id).run();
-      await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE client_id = ? AND user_id = ?')
-        .bind(new Date().toISOString(), clientId, record.user_id).run();
+      await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+        .bind(new Date().toISOString(), record.family_id).run();
       return json({ error: 'invalid_grant' }, 400);
     }
     const used = await env.DB.prepare('UPDATE oauth_refresh_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL')
       .bind(new Date().toISOString(), hash).run();
     if ((used.meta?.changes ?? 0) !== 1) return json({ error: 'invalid_grant' }, 400);
-    await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL')
-      .bind(new Date().toISOString(), clientId, record.user_id).run();
+    await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+      .bind(new Date().toISOString(), record.family_id).run();
     return json(await issueTokens(env, record.user_id, clientId, resource, record.scope, record.family_id));
   }
   return json({ error: 'unsupported_grant_type' }, 400);
