@@ -13,7 +13,7 @@ Art Content Planner is a personal content operations workspace for an artist. It
 - **Application state:** `src/context/AppContext.tsx` exposes app data, CRUD operations, authentication, import/export, and sync state.
 - **Local persistence:** `src/utils/storage.ts` stores the browser snapshot in localStorage. `storageSchema.ts` validates imported/loaded data and delegates version upgrades to `src/data/migrations/`.
 - **Remote API:** `worker/index.ts` is a Cloudflare Worker. It provides account registration/login/logout, session validation, snapshot synchronization, MCP credential management, and the MCP HTTP route.
-- **MCP server:** `worker/mcp.ts` implements stateless Streamable HTTP, Bearer-token authentication, per-user tool access, and snapshot compare-and-swap writes. The D1 token table stores only SHA-256 hashes. Tools currently cover overview, post/idea reads, post create/update, and idea creation.
+- **MCP server:** `worker/mcp.ts` implements stateless Streamable HTTP, Bearer-token authentication, per-user tool access, and snapshot compare-and-swap writes. The D1 token table stores only SHA-256 hashes. Tools currently cover overview, post/idea reads, post create/update, and idea creation. Posts support up to three public HTTPS media URLs; the post editor renders previews. Binary upload is not implemented.
 - **Database:** Cloudflare D1, bound as `DB`; schema migrations are in `worker/migrations/`.
 - **Frontend/API routing:** the frontend calls same-origin `/api/*`; Vercel rewrites those requests to the Worker. Vite proxies `/api` to the configured API target during local development.
 - **Quality pipeline:** GitHub Actions installs dependencies, runs `npm test`, and runs the Vite production build.
