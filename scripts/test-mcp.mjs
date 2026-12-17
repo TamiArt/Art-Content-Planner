@@ -227,6 +227,7 @@ try {
   assert.equal(await revokeMcpToken(db, 42, created.id), true);
   const unauthorized = await call({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.equal(unauthorized.response.status, 401);
+  assert.match(unauthorized.response.headers.get('WWW-Authenticate') ?? '', /oauth-protected-resource\/mcp/, 'unauthenticated MCP requests must advertise OAuth resource metadata');
   console.log('MCP protocol discovery, per-account isolation, origin policy, tool errors, revision conflict, rate limiting, snapshot preservation and revocation checks passed.');
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });
