@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS oauth_access_tokens (
   expires_at INTEGER NOT NULL,
   created_at TEXT NOT NULL,
   revoked_at TEXT,
+  rate_window_started_at TEXT,
+  rate_window_count INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
