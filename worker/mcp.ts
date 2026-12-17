@@ -327,6 +327,18 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     const current = Array.isArray(target[field]) ? target[field] as string[] : [];
     if (current.includes(dataUrl)) return { uploaded: false, duplicate: true, target_type: targetType, target_id: targetId };
     if (current.length >= 3) throw new Error('A record can contain at most three images.');
+    const allRecords = [...(Array.isArray(data.posts) ? data.posts as Record<string, unknown>[] : []), ...(Array.isArray(data.ideas) ? data.ideas as Record<string, unknown>[] : [])];
+    const inlineBytes = allRecords.reduce((total, record) => {
+      const refs = [...(Array.isArray(record.mediaUrls) ? record.mediaUrls : []), ...(Array.isArray(record.images) ? record.images : [])];
+      return total + refs.reduce((sum: number, ref) => {
+        if (typeof ref !== 'string' || !ref.startsWith('data:image/')) return sum;
+        const encoded = ref.slice(ref.indexOf(',') + 1);
+        const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+        return sum + Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+      }, 0);
+    }, 0);
+    const uploadedBytes = atob(String(args.image_base64)).length;
+    if (inlineBytes + uploadedBytes > 512 * 1024) throw new Error('The account inline-image storage limit of 512 KiB has been reached. Remove unused uploaded images or use HTTPS image references.');
     target[field] = [...current, dataUrl];
     const saved = await saveSnapshot(db, userId, row, data);
     return { uploaded: true, duplicate: false, target_type: targetType, target_id: targetId, mime_type: args.mime_type, size_bytes: atob(String(args.image_base64)).length, ...saved };
