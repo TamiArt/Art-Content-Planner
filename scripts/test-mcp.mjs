@@ -28,13 +28,23 @@ class MemoryStatement {
     const q = this.query;
     if (q.startsWith('INSERT INTO mcp_tokens')) {
       const [id, user_id, token_hash, label, created_at] = this.values;
-      this.database.tokens.set(id, { id, user_id, token_hash, label, created_at, last_used_at: null, revoked_at: null });
+      this.database.tokens.set(id, { id, user_id, token_hash, label, created_at, last_used_at: null, rate_window_started_at: null, rate_window_count: 0, revoked_at: null });
       return { meta: { changes: 1 } };
     }
     if (q.startsWith('UPDATE mcp_tokens SET last_used_at')) {
       const row = this.database.tokens.get(this.values[4]);
-      if (row) row.last_used_at = this.values[0];
-      return { meta: { changes: row ? 1 : 0 } };
+      if (!row) return { meta: { changes: 0 } };
+      const [now, windowStart] = this.values;
+      if (!row.rate_window_started_at || row.rate_window_started_at <= windowStart) {
+        row.rate_window_started_at = this.values[3];
+        row.rate_window_count = 1;
+      } else if (row.rate_window_count >= 60) {
+        return { meta: { changes: 0 } };
+      } else {
+        row.rate_window_count += 1;
+      }
+      row.last_used_at = now;
+      return { meta: { changes: 1 } };
     }
     if (q.startsWith('UPDATE mcp_tokens SET revoked_at')) {
       const row = this.database.tokens.get(this.values[1]);
@@ -101,6 +111,10 @@ try {
   assert.equal(createdPost.body.result.structuredContent.post.topic, 'MCP test post');
   assert.equal(createdPost.body.result.structuredContent.post.status, 'scheduled');
   assert.equal(db.snapshot.revision, 5);
+
+  for (let index = 0; index < 57; index += 1) await call({ jsonrpc: '2.0', id: 10 + index, method: 'ping' });
+  const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
+  assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
   const saved = JSON.parse(db.snapshot.payload);
   assert.equal(saved.ideas[0].title, 'Keep me', 'other collections must be preserved');
