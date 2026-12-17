@@ -91,9 +91,31 @@ Manus officially documents adding a custom remote MCP server by URL or importing
 
 Official Manus setup: https://manus.im/features/connectors and https://manus.im/docs/integrations/mcp-connectors.
 
-## ChatGPT availability
+## ChatGPT custom MCP connection (OAuth)
 
-The MCP endpoint is designed for standard MCP clients. OpenAI's current documentation lists custom MCP connections for ChatGPT Business and Enterprise/Edu workspaces; Free is not listed as supported. The current account is on Free, so ChatGPT connection is not available under the present plan. The server currently uses static Bearer tokens and does not implement the OAuth authorization-server metadata, authorization-code + PKCE, token exchange, refresh tokens, or dynamic client registration needed for an OAuth-based ChatGPT connection. Do not claim ChatGPT compatibility until those endpoints are implemented and tested on an eligible workspace.
+The Worker now includes an OAuth authorization-server implementation for the ChatGPT custom MCP flow. The implementation is in a development branch and is not production-ready until the D1 migration is applied to the verified ART CONTENT PLANNER database, the Worker is deployed, and an eligible ChatGPT workspace completes a real connection test.
+
+**Connection settings after release:**
+- Connection: **URL**
+- Server URL: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp`
+- Authentication: **OAuth**
+- Tunnel: not required for this public HTTPS Cloudflare Worker. A Tunnel is for a private/local server and requires a separately provisioned Secure MCP Tunnel ID.
+
+**Implemented OAuth endpoints:**
+- Resource metadata: `/.well-known/oauth-protected-resource/mcp`
+- Authorization-server metadata: `/.well-known/oauth-authorization-server`
+- Dynamic client registration: `/oauth/register`
+- Authorization: `/oauth/authorize`
+- Token exchange and refresh: `/oauth/token`
+- Token revocation: `/oauth/revoke`
+
+The flow uses authorization code + PKCE S256, exact registered redirect URI validation, issuer identification (`iss`), resource/audience binding to the MCP endpoint, short-lived one-time authorization codes, opaque access and refresh tokens stored as hashes, refresh-token rotation and replay-family revocation. The user signs in with their existing Art Content Planner email/password and explicitly approves read/write access. No MCP token is manually generated or copied.
+
+Legacy per-client Bearer tokens remain supported for existing MCP clients. OAuth access tokens are bound to the authenticated user ID and the exact MCP resource. Read and write tools advertise separate scopes. OAuth does not create another content store; tool calls continue to use the canonical `user_data` snapshot and its revision compare-and-swap.
+
+OpenAI currently documents custom MCP server setup through Plugins → Add custom MCP server, with either a public HTTPS URL or a Secure MCP Tunnel and a separate authentication setting. ChatGPT plan/workspace eligibility must be checked in the user's current UI; code-level OAuth support does not itself grant access to the feature. See https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt and https://developers.openai.com/plugins/build/auth.
+
+**Verification status:** OAuth endpoints and regression tests are being implemented on this branch. No D1 migration has been applied, no Worker has been deployed, and no live ChatGPT connection has been verified.
 
 ## Deploy and migrate
 
@@ -111,7 +133,7 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 - MCP accepts up to three public HTTPS image URLs per post/idea. The editor displays these URLs as image previews.
 - Binary file upload from a chat/device is not implemented. A client must provide a public HTTPS URL; a private ChatGPT attachment or temporary sandbox link is not automatically transferred.
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
-- OAuth authorization-server support for ChatGPT is not implemented; current Free plan is not eligible for custom MCP connections according to OpenAI's current plan requirements.
+- OAuth support is implemented in the development branch but still requires D1 migration, Worker deployment, and live ChatGPT connection testing. Current plan eligibility is controlled by OpenAI and must be checked in the user's ChatGPT UI.
 - Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
 - Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot. Idempotency keys make retries of create operations safe after uncertain responses.
 - The server does not expose delete tools.
