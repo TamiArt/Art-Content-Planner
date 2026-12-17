@@ -584,6 +584,25 @@ function PostEditor() {
           <h2>Контент</h2>
 
           <div className="form-group">
+            <label htmlFor="post-media-urls">Ссылки на изображения (HTTPS, через запятую)</label>
+            <textarea
+              id="post-media-urls"
+              rows={2}
+              value={formData.mediaUrls?.join(', ') || ''}
+              onChange={(event) => handleChange('mediaUrls', parseCommaList(event.target.value).slice(0, 3))}
+              placeholder="https://example.com/image-1.jpg"
+            />
+            <small>Добавьте до трёх общедоступных HTTPS-ссылок. Файлы с вашего устройства здесь не загружаются.</small>
+          </div>
+          {(formData.mediaUrls ?? []).filter((url) => url.startsWith('https://')).length > 0 && (
+            <div className="post-media-preview">
+              {(formData.mediaUrls ?? []).filter((url) => url.startsWith('https://')).map((url) => (
+                <img key={url} src={url} alt="Визуал поста" loading="lazy" style={{ maxWidth: '100%', maxHeight: 220, objectFit: 'contain', marginRight: 8 }} />
+              ))}
+            </div>
+          )}
+
+          <div className="form-group">
             <label htmlFor="visual-scenario">Визуальный сценарий</label>
             <textarea
               id="visual-scenario"
