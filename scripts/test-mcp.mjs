@@ -117,6 +117,11 @@ try {
 
   const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_profile', 'get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  const profileDefinition = tools.body.result.tools.find((tool) => tool.name === 'get_profile');
+  assert.equal(profileDefinition._meta['openai/profile'], true, 'ChatGPT profile metadata must identify the authenticated account tool');
+  assert.deepEqual(profileDefinition.securitySchemes[0], { type: 'oauth2', scopes: ['planner:read'] });
+  const writeDefinition = tools.body.result.tools.find((tool) => tool.name === 'create_post');
+  assert.deepEqual(writeDefinition.securitySchemes[0], { type: 'oauth2', scopes: ['planner:write'] });
   const profile = await call({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_profile', arguments: {} } });
   assert.ok(profile.body.result.structuredContent.id.startsWith('acp_profile_'));
   assert.equal(profile.body.result.structuredContent.email, 'account-42@example.test');
