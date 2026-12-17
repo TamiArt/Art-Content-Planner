@@ -219,7 +219,7 @@ const isSafeImageUrl = (value: unknown): value is string => {
 
 const isSafeImageReference = (value: unknown): value is string =>
   isSafeImageUrl(value) || (typeof value === 'string' &&
-    /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value) &&
+    ['data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,', 'data:image/gif;base64,'].some((prefix) => value.startsWith(prefix)) && /^[A-Za-z0-9+/]+=*$/.test(value.slice(value.indexOf(',') + 1)) &&
     value.length <= 245760);
 
 const isSafeImageList = (value: unknown): value is string[] =>
