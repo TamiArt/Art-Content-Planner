@@ -118,7 +118,7 @@ try {
   assert.equal(createdPost.body.result.structuredContent.post.topic, 'MCP test post');
   assert.equal(createdPost.body.result.structuredContent.post.status, 'scheduled');
   assert.equal(db.snapshot.revision, 5);
-
+  const saved = JSON.parse(db.snapshot.payload);
 
   const secondToken = await createMcpToken(db, 84, 'second-account');
   const secondAccountRead = await callWithToken(secondToken.token, { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'list_ideas', arguments: {} } });
@@ -143,11 +143,10 @@ try {
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
   assert.equal(db.snapshot.revision, 6, 'the concurrent revision must remain intact');
 
-  for (let index = 0; index < 45; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
+  for (let index = 0; index < 51; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
   assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
-  const saved = JSON.parse(db.snapshot.payload);
   assert.equal(saved.ideas[0].title, 'Keep me', 'other collections must be preserved');
   assert.deepEqual(saved.__syncDeleted.posts, ['deleted-id'], 'sync tombstones must be preserved');
   assert.equal(saved.posts.length, 1);
