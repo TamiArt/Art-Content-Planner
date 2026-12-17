@@ -208,10 +208,10 @@ const isSafeImageUrl = (value: unknown): value is string => {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
-    const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, '');
+    const host = url.hostname.toLowerCase().replaceAll('[', '').replaceAll(']', '');
     if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
         host === 'metadata.google.internal' || host === '169.254.169.254' ||
-        /^(127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|0\\.)/.test(host) ||
+        /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.)/.test(host) ||
         host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
     return true;
   } catch { return false; }
@@ -219,7 +219,7 @@ const isSafeImageUrl = (value: unknown): value is string => {
 
 const isSafeImageReference = (value: unknown): value is string =>
   isSafeImageUrl(value) || (typeof value === 'string' &&
-    /^data:image\\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value) &&
+    /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value) &&
     value.length <= 245760);
 
 const isSafeImageList = (value: unknown): value is string[] =>
