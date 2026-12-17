@@ -51,10 +51,10 @@ const readBoundedBody = async (request: Request): Promise<string> => {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 };
 
-const response = (body: unknown, status = 200): Response =>
+const response = (body: unknown, status = 200, protocolVersion = MCP_PROTOCOL_VERSION): Response =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'MCP-Protocol-Version': protocolVersion },
   });
 
 const rpcError = (id: unknown, code: number, message: string) => ({
@@ -347,7 +347,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   if (request.method !== 'POST') {
     return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
   }
-  if (!(request.headers.get('Content-Type') ?? '').toLowerCase().includes('application/json')) {
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get('Content-Type') ?? '')) {
     return response({ error: 'Content-Type must be application/json' }, 415);
   }
 
@@ -386,7 +386,10 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   if (contentLength > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
   let raw: string;
   try { raw = await readBoundedBody(request); }
-  catch { return response({ error: 'Payload too large' }, 413); }
+  catch (error) {
+    if (error instanceof Error && error.message === 'MCP payload too large.') return response({ error: 'Payload too large' }, 413);
+    return response(rpcError(null, -32700, 'Parse error'), 400);
+  }
   let message: unknown;
   try { message = JSON.parse(raw); } catch { return response(rpcError(null, -32700, 'Parse error'), 400); }
   if (!isObject(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
@@ -395,6 +398,13 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
 
   const id = message.id;
   const hasId = Object.prototype.hasOwnProperty.call(message, 'id');
+  const supportedVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
+  if (message.method !== 'initialize') {
+    const requestVersion = request.headers.get('MCP-Protocol-Version');
+    if (!requestVersion || !supportedVersions.includes(requestVersion)) {
+      return response({ error: 'Missing or unsupported MCP-Protocol-Version header' }, 400);
+    }
+  }
   if (!hasId) {
     if (message.method === 'notifications/initialized' || message.method === 'notifications/cancelled') {
       return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store' } });
@@ -406,16 +416,17 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     if (message.method === 'initialize') {
       const params = isObject(message.params) ? message.params : {};
       const requestedVersion = params.protocolVersion;
-      const supported = ['2025-11-25', '2025-06-18', '2025-03-26'];
+      const supported = supportedVersions;
+      const negotiatedVersion = supported.includes(String(requestedVersion)) ? String(requestedVersion) : MCP_PROTOCOL_VERSION;
       return response({
         jsonrpc: '2.0', id,
         result: {
-          protocolVersion: supported.includes(String(requestedVersion)) ? requestedVersion : MCP_PROTOCOL_VERSION,
+          protocolVersion: negotiatedVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'art-content-planner', title: 'Art Content Planner', version: '1.0.0' },
           instructions: 'Manage the authenticated user’s Art Content Planner content. Writes update the existing account snapshot. Use list tools before modifying existing records.',
         },
-      });
+      }, 200, negotiatedVersion);
     }
     if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
     if (message.method === 'tools/list') {
