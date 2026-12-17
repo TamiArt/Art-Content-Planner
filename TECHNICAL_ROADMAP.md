@@ -9,12 +9,12 @@
 - До текущего этапа: аудит архитектуры и исправление Settings import preview выполнены.
 - `TECHNICAL_ROADMAP.md` создан и ведётся по этапам.
 - Обязательные правила идентификации D1 и изоляции проектов зафиксированы в [DATABASE_SAFETY.md](./DATABASE_SAFETY.md); проверка точного ID обязательна перед каждой операцией с БД и перед деплоем.
-- MCP backend, Bearer-токены, базовые tools и экран управления подключениями добавлены в ветку; миграция и production deploy ещё не выполнены. Поддержаны публичные HTTPS image URLs, но не бинарная загрузка из чата.
+- MCP backend, Bearer-токены, базовые tools и экран управления подключениями добавлены в ветку; миграция `0002_mcp_tokens.sql` применена и проверена на точном ART D1 ID; production Worker ещё не развёрнут. Поддержаны публичные HTTPS image URLs, но не бинарная загрузка из чата.
 - Gemini CLI и Claude Code имеют документированные команды подключения. Manus официально поддерживает custom remote MCP по URL; проверка Bearer header и реального подключения ещё впереди. ChatGPT Free не поддерживает добавление собственного удалённого MCP-сервера.
 - Текущий backend: Cloudflare Worker + D1; аккаунтная авторизация — HttpOnly session cookie; данные приложения хранятся одним snapshot в D1.
 - GitHub Actions: `npm test` и `npm run build` прошли успешно на текущем source snapshot (HEAD `3fe48a36144b3f2e005732821e2166143b427006`).
 - Vercel Preview deployment для ветки завершился успешно. Это preview, не production.
-- Cloudflare Worker не развёрнут; D1 migration `0002_mcp_tokens.sql` ещё не применена.
+- Cloudflare Worker пока не развёрнут из текущей ветки; миграции `0001_initial.sql` и `0002_mcp_tokens.sql` отмечены в `d1_migrations` целевой ART D1 после проверки существующей схемы и успешного создания MCP-объектов.
 
 ## Цель
 
@@ -66,9 +66,10 @@
 - [x] Провести аудит и привести реализацию к MCP Streamable HTTP: initialize/version negotiation, capabilities, tools/list, tools/call, JSON-RPC errors, notifications, HTTP status/headers, stateless JSON responses.
 - [x] Добавить protocol regression tests на initialize → tools/list → tools/call, invalid requests, unsupported methods, malformed JSON, invalid arguments, protocol-version headers и revision conflicts.
 - [x] Проверить размер MCP-исходников и тестов: каждый файл существенно меньше лимита 1 500 строк.
-- [ ] Добавить обязательный TypeScript typecheck в CI и исправить выявленные ошибки.
+- [x] Добавлен обязательный TypeScript typecheck (`tsc --noEmit`) в CI; первый запуск выявил ошибки Recharts tooltip/legend typings и неверное ID-слияние SEOCluster; исправления закоммичены, требуется зелёный повторный CI.
 - [ ] Разобрать npm audit summary из CI: 11 уязвимостей (1 low, 3 moderate, 5 high, 2 critical); определить production impact и обновить уязвимые зависимости без регрессий.
-- [x] Проверить SQL migration статически: идемпотентные CREATE IF NOT EXISTS, foreign key, индексы и атомарный лимит 10 активных токенов на пользователя; добавлены regression assertions. [ ] Применить и проверить migration на удалённой D1 (это требует доступа к Cloudflare).
+- [x] Проверить SQL migration статически: идемпотентные CREATE IF NOT EXISTS, foreign key, индексы и атомарный лимит 10 активных токенов на пользователя; добавлены regression assertions.
+- [x] Применить и проверить миграцию на удалённой D1 только после сверки ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`; проверены `mcp_tokens`, оба индекса, trigger, migration history и сохранность 2 users / 2 sessions / 2 user_data.
 - [x] Добавить тесты изоляции двух аккаунтов: токен второго аккаунта не читает и не меняет записи первого; проверяются token ownership при revoke, rate limiting и D1-level active-token cap.
 - [x] Проверить write tools на сохранение остальных коллекций и tombstones; тестируется revision conflict без перезаписи конкурентного изменения.
 - [x] Проверить безопасность входных URL изображений, HTTPS-only, лимиты количества/длины, даты, времени и числовые лимиты на серверной стороне.
@@ -93,7 +94,7 @@
 
 - [ ] Проверить Cloudflare Worker bindings, environment variables, route и D1 binding без изменения auth DB.
 - [ ] Применить только проверенную migration 0002_mcp_tokens.sql к правильной базе art-content-planner-db; перед применением проверить backup/схему и отсутствие destructive SQL.
-- [ ] Развернуть Worker после успешной миграции.
+- [ ] Развернуть Worker из проверенного source после зелёного CI; перед deploy повторно сверить D1 ID и binding.
 - [ ] Проверить health/initialize/tools/list/read/write/revoke/rate-limit в production endpoint тестовым аккаунтом.
 - [ ] Проверить две учётные записи и независимость их данных на удалённой D1.
 - [ ] Проверить Vercel rewrite/proxy и Settings UI с реальным Worker.
@@ -160,7 +161,7 @@
 
 ## Текущий этап
 
-**Этап 0 — MCP: локальное ядро и regression suite укреплены; GitHub Actions Quality checks прошёл на commit `d0d1b54e55f53f52c187598d3ef04ab94f80ec58` (`npm test` и `npm run build`).** Проверки протокола, изоляции аккаунтов, CAS-конфликтов, сохранения snapshot, валидации аргументов и SQL migration добавлены. Остались typecheck и применение/проверка миграции на удалённой D1; production deployment не выполнен. Подробности и границы проверки: [MCP_TEST_REPORT.md](./MCP_TEST_REPORT.md).
+**Этап 0 — MCP: протокол и regression suite реализованы; удалённая миграция применена и проверена на целевой ART D1.** Typecheck добавлен в CI, первый запуск выявил ошибки; исправления внесены, ожидается повторная зелёная проверка. Остались dependency audit triage, production Worker deployment и реальные live read/write, rate-limit, revoke и account-isolation тесты. Production deployment не выполнен. Подробности и границы проверки: [MCP_TEST_REPORT.md](./MCP_TEST_REPORT.md).
 
 **Этап 1 — клиенты: инструкции для Gemini CLI и Claude Code приведены к официальному синтаксису; реальные подключения и read/write smoke tests ещё не подтверждены. Manus требует подтверждения безопасного Bearer/OAuth механизма. ChatGPT custom MCP недоступен на текущем Free плане; OAuth отложен до наличия Business/Enterprise/Edu workspace.
 
