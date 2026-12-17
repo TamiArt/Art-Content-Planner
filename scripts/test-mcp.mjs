@@ -133,6 +133,24 @@ try {
   assert.equal(crossAccountWrite.body.result.isError, true, 'a token must not update another account post');
   assert.equal(JSON.parse(db.snapshots.get(84).payload).posts.length, 0);
 
+  const rawCall = async (token, rawBody, headers = {}) => {
+    const response = await handleMcpRequest(new Request('https://planner.example/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, ...headers },
+      body: rawBody,
+    }), env);
+    return { response, body: await response.json() };
+  };
+  const malformedJson = await rawCall(created.token, '{');
+  assert.equal(malformedJson.response.status, 400);
+  assert.equal(malformedJson.body.error.code, -32700);
+  const invalidRequest = await rawCall(created.token, JSON.stringify({ jsonrpc: '1.0', id: 40, method: 'ping' }));
+  assert.equal(invalidRequest.body.error.code, -32600);
+  const missingVersion = await rawCall(created.token, JSON.stringify({ jsonrpc: '2.0', id: 41, method: 'ping' }), { 'MCP-Protocol-Version': '' });
+  assert.equal(missingVersion.response.status, 400);
+  const unsupportedVersion = await rawCall(created.token, JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'ping' }), { 'MCP-Protocol-Version': '1900-01-01' });
+  assert.equal(unsupportedVersion.response.status, 400);
+
   const wrongOrigin = await callWithToken(created.token, { jsonrpc: '2.0', id: 32, method: 'ping' }, { Origin: 'https://attacker.example' });
   assert.equal(wrongOrigin.response.status, 403, 'untrusted browser origins must be rejected');
   const badAccept = await callWithToken(created.token, { jsonrpc: '2.0', id: 33, method: 'ping' }, { Accept: 'application/json' });
@@ -148,7 +166,7 @@ try {
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
   assert.equal(db.snapshot.revision, 6, 'the concurrent revision must remain intact');
 
-  for (let index = 0; index < 51; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
+  for (let index = 0; index < 47; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
   assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
