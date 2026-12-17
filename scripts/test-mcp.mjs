@@ -88,6 +88,7 @@ try {
   assert.match(migration, /token_hash TEXT NOT NULL UNIQUE/i, 'token hashes must be unique');
   assert.match(migration, /FOREIGN KEY \(user_id\) REFERENCES users\(id\) ON DELETE CASCADE/i, 'tokens must be scoped to existing users');
   assert.match(migration, /idx_mcp_tokens_user_id/i, 'user token lookup must be indexed');
+  assert.match(migration, /CREATE TRIGGER IF NOT EXISTS enforce_mcp_active_token_limit/i, 'the active token cap must be enforced atomically in D1');
   await build({ entryPoints: ['worker/index.ts'], bundle: true, format: 'esm', platform: 'browser', write: false });
   const result = await build({ entryPoints: ['worker/mcp.ts'], bundle: true, format: 'esm', platform: 'node', write: false });
   const outputPath = join(temporaryDirectory, 'mcp.mjs');
