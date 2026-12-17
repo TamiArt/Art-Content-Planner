@@ -113,5 +113,5 @@
 - 2026-12-17 — roadmap создан; до создания файл отсутствовал.
 - 2026-12-17 — проверены Worker, D1 schema, Settings и snapshot-модель.
 - 2026-12-17 — добавлены `worker/mcp.ts`, D1 migration `0002_mcp_tokens.sql`, token-management API, Settings UI и tools для чтения/создания/обновления постов и идей. Добавлен `scripts/test-mcp.mjs` в `npm test`.
-- 2026-12-17 — добавлен `MCP_CONNECTOR.md` с настройкой Gemini CLI и Claude Code. Тесты, deploy и реальное подключение клиентов пока не подтверждены.
+- 2026-12-17 — добавлен `MCP_CONNECTOR.md` с настройкой Gemini CLI и Claude Code. MCP regression tests и общий CI выполняются; production migration/deploy и реальное подключение клиентов пока не подтверждены.
 - 2026-12-17 — выяснено по актуальной справке OpenAI: custom MCP connection доступен Business и Enterprise/Edu, но не Free. OAuth остаётся отдельной задачей; на Free аккаунте пользователя прямое подключение ChatGPT недоступно.
