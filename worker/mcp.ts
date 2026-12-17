@@ -1,0 +1,373 @@
+type McpStatement = {
+  bind(...values: unknown[]): McpStatement;
+  first<T>(): Promise<T | null>;
+  run(): Promise<{ meta?: { changes?: number } }>;
+};
+
+type McpDatabase = { prepare(query: string): McpStatement };
+type McpEnv = {
+  DB: McpDatabase;
+  APP_ORIGIN: string;
+  MCP_ALLOWED_ORIGINS?: string;
+};
+
+type McpTokenRow = {
+  id: string;
+  user_id: number;
+  label: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+
+type SnapshotRow = { payload: string; revision: number };
+
+const MCP_PROTOCOL_VERSION = '2025-11-25';
+const MAX_MCP_BODY = 1_000_000;
+const MAX_COLLECTION_ITEMS = 500;
+const textEncoder = new TextEncoder();
+
+const response = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+
+const rpcError = (id: unknown, code: number, message: string) => ({
+  jsonrpc: '2.0', id: id ?? null, error: { code, message },
+});
+
+const sha256 = async (value: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+};
+
+const makeSecret = (): string => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = '';
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+};
+
+export async function createMcpToken(db: McpDatabase, userId: number, label: string) {
+  const id = crypto.randomUUID();
+  const secret = `acp_mcp_${makeSecret()}`;
+  const tokenHash = await sha256(secret);
+  const createdAt = new Date().toISOString();
+  await db.prepare(
+    'INSERT INTO mcp_tokens(id, user_id, token_hash, label, created_at) VALUES (?, ?, ?, ?, ?)',
+  ).bind(id, userId, tokenHash, label, createdAt).run();
+  return { id, label, token: secret, createdAt };
+}
+
+export async function listMcpTokens(db: McpDatabase, userId: number) {
+  return db.prepare(
+    'SELECT id, label, created_at, last_used_at, revoked_at FROM mcp_tokens WHERE user_id = ? ORDER BY created_at DESC',
+  ).bind(userId).all<McpTokenRow>();
+}
+
+export async function revokeMcpToken(db: McpDatabase, userId: number, id: string) {
+  const result = await db.prepare(
+    'UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+  ).bind(new Date().toISOString(), id, userId).run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+const toolDefinitions = [
+  {
+    name: 'get_planner_overview',
+    description: 'Get counts of posts, ideas, paintings, services and campaigns in the connected Art Content Planner account.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'list_posts',
+    description: 'List posts. Optional filters: status, platform, date_from, date_to, limit. Includes scheduled calendar entries.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string' }, platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
+        date_from: { type: 'string', description: 'Inclusive YYYY-MM-DD' },
+        date_to: { type: 'string', description: 'Inclusive YYYY-MM-DD' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_post',
+    description: 'Create a post draft or scheduled calendar entry in Art Content Planner.',
+    inputSchema: {
+      type: 'object',
+      required: ['topic'],
+      properties: {
+        topic: { type: 'string', minLength: 1, maxLength: 300 },
+        idea: { type: 'string', maxLength: 10000 },
+        caption: { type: 'string', maxLength: 20000 },
+        visual_scenario: { type: 'string', maxLength: 10000 },
+        date: { type: 'string', description: 'YYYY-MM-DD; omit to create an unscheduled draft' },
+        time: { type: 'string', description: 'HH:mm; defaults to 12:00' },
+        platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
+        format: { type: 'string', enum: ['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'] },
+        status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'] },
+        hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+        cta: { type: 'string', maxLength: 2000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_post',
+    description: 'Update an existing post by ID. Only supplied fields are changed.',
+    inputSchema: {
+      type: 'object',
+      required: ['post_id', 'updates'],
+      properties: {
+        post_id: { type: 'string' },
+        updates: {
+          type: 'object',
+          properties: {
+            topic: { type: 'string', maxLength: 300 }, idea: { type: 'string', maxLength: 10000 },
+            caption: { type: 'string', maxLength: 20000 }, visual_scenario: { type: 'string', maxLength: 10000 },
+            date: { type: 'string' }, time: { type: 'string' },
+            status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'] },
+            platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
+            format: { type: 'string' }, cta: { type: 'string', maxLength: 2000 },
+            hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+          },
+          additionalProperties: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_ideas',
+    description: 'List ideas from the Idea Bank.',
+    inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
+  },
+  {
+    name: 'create_idea',
+    description: 'Save a new idea to the Art Content Planner Idea Bank.',
+    inputSchema: {
+      type: 'object', required: ['title'],
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 300 },
+        description: { type: 'string', maxLength: 10000 },
+        tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
+        planned_date: { type: 'string' }, planned_time: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+] as const;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isDate = (value: unknown): value is string =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+
+const isTime = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+const toolResult = (value: unknown) => ({
+  content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+  structuredContent: isObject(value) ? value : { result: value },
+});
+
+const readSnapshot = async (db: McpDatabase, userId: number) => {
+  const row = await db.prepare('SELECT payload, revision FROM user_data WHERE user_id = ?')
+    .bind(userId).first<SnapshotRow>();
+  if (!row) throw new Error('Planner data is not initialized for this account.');
+  const data = JSON.parse(row.payload) as Record<string, unknown>;
+  if (!Array.isArray(data.posts) || !Array.isArray(data.ideas)) throw new Error('Planner snapshot has an unsupported format.');
+  return { row, data };
+};
+
+const saveSnapshot = async (db: McpDatabase, userId: number, row: SnapshotRow, data: Record<string, unknown>) => {
+  const updatedAt = new Date().toISOString();
+  data.lastUpdated = updatedAt;
+  const payload = JSON.stringify(data);
+  if (payload.length > 5_000_000) throw new Error('Planner data exceeds the allowed size.');
+  const result = await db.prepare(
+    'UPDATE user_data SET payload = ?, revision = ?, updated_at = ? WHERE user_id = ? AND revision = ?',
+  ).bind(payload, row.revision + 1, updatedAt, userId, row.revision).run();
+  if ((result.meta?.changes ?? 0) !== 1) throw new Error('REVISION_CONFLICT: Planner data changed on another device. Retry after refreshing.');
+  return { revision: row.revision + 1, updatedAt };
+};
+
+const runTool = async (db: McpDatabase, userId: number, name: string, args: Record<string, unknown>) => {
+  if (name === 'get_planner_overview') {
+    const { data } = await readSnapshot(db, userId);
+    const count = (key: string) => Array.isArray(data[key]) ? (data[key] as unknown[]).length : 0;
+    return {
+      posts: count('posts'), ideas: count('ideas'), paintings: count('paintings'),
+      services: count('services'), offers: count('offers'), campaigns: count('campaigns'),
+      lastUpdated: data.lastUpdated ?? null,
+    };
+  }
+
+  if (name === 'list_posts') {
+    const { data } = await readSnapshot(db, userId);
+    const posts = (data.posts as Record<string, unknown>[])
+      .filter((post) => !args.status || post.status === args.status)
+      .filter((post) => !args.platform || post.platform === args.platform)
+      .filter((post) => !args.date_from || (typeof post.date === 'string' && post.date >= String(args.date_from)))
+      .filter((post) => !args.date_to || (typeof post.date === 'string' && post.date <= String(args.date_to)))
+      .sort((a, b) => `${a.date ?? ''} ${a.time ?? ''}`.localeCompare(`${b.date ?? ''} ${b.time ?? ''}`));
+    return posts.slice(0, Math.min(Number(args.limit) || 50, 100));
+  }
+
+  if (name === 'list_ideas') {
+    const { data } = await readSnapshot(db, userId);
+    return (data.ideas as unknown[]).slice(0, Math.min(Number(args.limit) || 50, 100));
+  }
+
+  if (name === 'create_post') {
+    const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
+    if (!topic) throw new Error('topic is required.');
+    if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use YYYY-MM-DD.');
+    if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
+    const { row, data } = await readSnapshot(db, userId);
+    const id = crypto.randomUUID();
+    const post = {
+      id, date: args.date ?? '', time: args.time ?? '12:00',
+      platform: args.platform ?? 'Instagram', format: args.format ?? 'Instagram Post',
+      goal: 'engagement', funnelStage: 'trust', mainMetric: 'saves',
+      topic, idea: args.idea ?? '', hookVariants: [], visualScenario: args.visual_scenario ?? '',
+      textStructure: '', cta: args.cta ?? '', seoKeys: [], lsiKeys: [],
+      hashtags: Array.isArray(args.hashtags) ? args.hashtags.slice(0, 5) : [],
+      aiResponse: args.caption ?? '', status: args.status ?? (args.date ? 'scheduled' : 'text-ready'),
+    };
+    (data.posts as unknown[]).push(post);
+    const saved = await saveSnapshot(db, userId, row, data);
+    return { post, ...saved };
+  }
+
+  if (name === 'update_post') {
+    const postId = typeof args.post_id === 'string' ? args.post_id : '';
+    if (!postId || !isObject(args.updates)) throw new Error('post_id and updates are required.');
+    const updates = args.updates;
+    const { row, data } = await readSnapshot(db, userId);
+    const posts = data.posts as Record<string, unknown>[];
+    const post = posts.find((item) => item.id === postId);
+    if (!post) throw new Error('Post not found.');
+    const fieldMap: Record<string, string> = {
+      topic: 'topic', idea: 'idea', caption: 'aiResponse', visual_scenario: 'visualScenario',
+      date: 'date', time: 'time', status: 'status', platform: 'platform',
+      format: 'format', cta: 'cta', hashtags: 'hashtags',
+    };
+    for (const [key, value] of Object.entries(updates)) {
+      const field = fieldMap[key];
+      if (!field) throw new Error(`Unsupported update field: ${key}`);
+      if (key === 'date' && !isDate(value)) throw new Error('date must use YYYY-MM-DD.');
+      if (key === 'time' && !isTime(value)) throw new Error('time must use HH:mm.');
+      post[field] = value;
+    }
+    if (updates.date || updates.time) post.status = 'scheduled';
+    const saved = await saveSnapshot(db, userId, row, data);
+    return { post, ...saved };
+  }
+
+  if (name === 'create_idea') {
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+    if (!title) throw new Error('title is required.');
+    if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use YYYY-MM-DD.');
+    if (args.planned_time !== undefined && !isTime(args.planned_time)) throw new Error('planned_time must use HH:mm.');
+    const { row, data } = await readSnapshot(db, userId);
+    const idea = {
+      id: crypto.randomUUID(), createdAt: new Date().toISOString(), title,
+      description: args.description ?? '',
+      tags: Array.isArray(args.tags) ? args.tags.slice(0, 30) : [],
+      ...(args.planned_date ? { plannedDate: args.planned_date } : {}),
+      ...(args.planned_time ? { plannedTime: args.planned_time } : {}),
+    };
+    (data.ideas as unknown[]).unshift(idea);
+    const saved = await saveSnapshot(db, userId, row, data);
+    return { idea, ...saved };
+  }
+
+  throw new Error(`Unknown tool: ${name}`);
+};
+
+export async function handleMcpRequest(request: Request, env: McpEnv): Promise<Response> {
+  if (request.method !== 'POST') {
+    return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
+  }
+
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    const allowed = new Set([env.APP_ORIGIN, ...(env.MCP_ALLOWED_ORIGINS ?? '').split(',').map((item) => item.trim()).filter(Boolean)]);
+    if (!allowed.has(origin)) return response({ error: 'Origin not allowed' }, 403);
+  }
+
+  const authorization = request.headers.get('Authorization') ?? '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  if (!token.startsWith('acp_mcp_')) return response({ error: 'Unauthorized' }, 401);
+  const tokenHash = await sha256(token);
+  const credential = await env.DB.prepare(
+    'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
+  ).bind(tokenHash).first<{ id: string; user_id: number }>();
+  if (!credential) return response({ error: 'Unauthorized' }, 401);
+  await env.DB.prepare('UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?')
+    .bind(new Date().toISOString(), credential.id).run();
+
+  const contentLength = Number(request.headers.get('Content-Length') ?? 0);
+  if (contentLength > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
+  const raw = await request.text();
+  if (raw.length > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
+  let message: unknown;
+  try { message = JSON.parse(raw); } catch { return response(rpcError(null, -32700, 'Parse error'), 400); }
+  if (!isObject(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
+    return response(rpcError(isObject(message) ? message.id : null, -32600, 'Invalid Request'), 400);
+  }
+
+  const id = message.id;
+  const hasId = Object.prototype.hasOwnProperty.call(message, 'id');
+  if (!hasId) {
+    if (message.method === 'notifications/initialized' || message.method === 'notifications/cancelled') {
+      return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+    }
+    return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  try {
+    if (message.method === 'initialize') {
+      const params = isObject(message.params) ? message.params : {};
+      const requestedVersion = params.protocolVersion;
+      const supported = ['2025-11-25', '2025-06-18', '2025-03-26'];
+      return response({
+        jsonrpc: '2.0', id,
+        result: {
+          protocolVersion: supported.includes(String(requestedVersion)) ? requestedVersion : MCP_PROTOCOL_VERSION,
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: 'art-content-planner', title: 'Art Content Planner', version: '1.0.0' },
+          instructions: 'Manage the authenticated user’s Art Content Planner content. Writes update the existing account snapshot. Use list tools before modifying existing records.',
+        },
+      });
+    }
+    if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
+    if (message.method === 'tools/list') {
+      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions } });
+    }
+    if (message.method === 'tools/call') {
+      const params = isObject(message.params) ? message.params : {};
+      const name = String(params.name ?? '');
+      const args = isObject(params.arguments) ? params.arguments : {};
+      if (!toolDefinitions.some((tool) => tool.name === name)) {
+        return response(rpcError(id, -32602, 'Unknown tool.'));
+      }
+      const result = await runTool(env.DB, credential.user_id, name, args);
+      return response({ jsonrpc: '2.0', id, result: toolResult(result) });
+    }
+    return response(rpcError(id, -32601, `Method not found: ${message.method}`));
+  } catch (error) {
+    const messageText = error instanceof Error ? error.message : 'Tool execution failed.';
+    const code = messageText.startsWith('REVISION_CONFLICT:') ? -32009 : -32000;
+    return response({
+      jsonrpc: '2.0', id,
+      result: { isError: true, content: [{ type: 'text', text: messageText }] },
+      error: undefined,
+    });
+  }
+}
