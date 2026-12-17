@@ -199,7 +199,7 @@ const isDate = (value: unknown): value is string => {
 
 const isSafeImageList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length <= 3 && value.every((item) =>
-    typeof item === 'string' && item.length <= 2048 && /^https:\\/\\//i.test(item) &&
+    typeof item === 'string' && item.length <= 2048 && item.startsWith('https://') &&
     (() => { try { return new URL(item).protocol === 'https:'; } catch { return false; } })(),
   );
 
