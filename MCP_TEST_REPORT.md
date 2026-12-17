@@ -17,7 +17,7 @@ All list and mutation operations resolve the account exclusively from the authen
 
 - upload_image attaches an image to an existing post or idea in the authenticated account.
 - Accepts PNG, JPEG, WebP and GIF only; SVG and arbitrary MIME types are rejected.
-- Validates base64 syntax, a maximum decoded size of 180 KiB, and the file signature against the declared MIME type.
+- Validates base64 syntax, a maximum decoded size of 180 KiB per file and 512 KiB total inline image bytes per account, and the file signature against the declared MIME type.
 - Limits each post/idea to three images.
 - Re-uploading the exact same image to the same record is treated as a duplicate and does not write another revision.
 - Uploaded bytes are stored as data URLs inside the canonical snapshot, so normal account sync carries the image with the record. No new D1 table, migration, R2 bucket or external storage binding is required.
