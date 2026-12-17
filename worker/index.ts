@@ -214,8 +214,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       'SELECT COUNT(*) AS count FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL',
     ).bind(user.id).first<{ count: number }>();
     if ((active?.count ?? 0) >= 10) return json({ error: 'Можно создать не более 10 активных подключений' }, 429);
-    const token = await createMcpToken(env.DB, user.id, label);
-    return json({ token }, 201);
+    try {
+      const token = await createMcpToken(env.DB, user.id, label);
+      return json({ token }, 201);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('maximum active MCP tokens reached')) {
+        return json({ error: 'Можно создать не более 10 активных подключений' }, 429);
+      }
+      throw error;
+    }
   }
 
   const revokeMatch = url.pathname.match(/^\/api\/mcp\/tokens\/([0-9a-f-]{36})$/i);
