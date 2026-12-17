@@ -41,7 +41,7 @@ gemini mcp add --transport http --header "Authorization: Bearer YOUR_TOKEN" art-
 2. In a terminal, run:
 
 ```bash
-claude mcp add --transport http --header "Authorization: Bearer YOUR_TOKEN" art-content-planner https://art-content-planner-api.plantcare-tami.workers.dev/mcp
+claude mcp add --transport http art-content-planner https://art-content-planner-api.plantcare-tami.workers.dev/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
 3. Run `claude mcp get art-content-planner` or `/mcp` to verify the connection.
@@ -124,6 +124,6 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 
 ## Current external verification references
 
-- Gemini CLI remote HTTP headers and OAuth support: https://geminicli.com/docs/tools/mcp-server/ and https://geminicli.com/docs/reference/configuration/.
+- Gemini CLI remote HTTP headers and OAuth support: https://geminicli.com/docs/tools/mcp-server/ and https://geminicli.com/docs/reference/configuration/. Claude Code remote HTTP + Bearer header: https://code.claude.com/docs/en/mcp.
 - Manus custom remote MCP setup: https://manus.im/features/connectors. The public page documents URL/JSON import, but does not establish custom HTTP header support for the custom MCP connector.
 - ChatGPT custom MCP plan availability and OAuth setup requirements: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt.
