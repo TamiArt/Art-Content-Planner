@@ -6,6 +6,22 @@
 
 Art Content Planner is a personal content operations workspace for an artist. It combines monthly content planning, calendar and post editing, an idea bank, catalogs (paintings, services, offers), campaigns, hook/story libraries, and manual publication analytics.
 
+## Shared content model and workspace invariants
+
+All product areas operate on the same account snapshot and the existing Worker/D1 sync path. There must be one canonical publication record (stable ID) regardless of whether it is displayed in the Dashboard Kanban, monthly/weekly calendar, content plan, post editor, or through MCP. A board card or calendar event is a view of that record, not a second persisted copy.
+
+- Moving a Kanban card changes the canonical publication/task status and persists through the existing sync/revision mechanism.
+- Moving a calendar item changes the canonical record's date/time.
+- Text, media references, platform, date/time, and preparation status are shared fields, not view-specific copies.
+- The platform set must be consistent across domain types, validation, editor, filters, calendar, Kanban, and MCP: Instagram, TikTok, VK, LinkedIn.
+- Main workflow must remain usable without mandatory paid subscriptions or paid API dependencies.
+
+## Planned product areas
+
+- **Dashboard / Kanban:** a full route-level workspace with draggable task/publication cards, workflow columns, status persistence, and accessible keyboard alternatives.
+- **Content plan / Calendar:** monthly and weekly views, monthly plan creation, publication cards with text/media/platform/date/time/preparation status, and rescheduling by updating the same record.
+- AI-generated plans are optional assistance. The user must retain a manual/free workflow; agents write through the same backend and canonical records.
+
 ## Runtime architecture
 
 - **Frontend:** React 18 + TypeScript + Vite, deployed as a static frontend on Vercel.
