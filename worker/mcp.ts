@@ -25,7 +25,6 @@ type SnapshotRow = { payload: string; revision: number };
 
 const MCP_PROTOCOL_VERSION = '2025-11-25';
 const MAX_MCP_BODY = 1_000_000;
-const MAX_COLLECTION_ITEMS = 500;
 const textEncoder = new TextEncoder();
 
 const response = (body: unknown, status = 200): Response =>
@@ -227,8 +226,12 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   if (name === 'create_post') {
     const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
     if (!topic) throw new Error('topic is required.');
-    if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use YYYY-MM-DD.');
+    if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
     if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
+    if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
+    if (args.format !== undefined && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'].includes(String(args.format))) throw new Error('Unsupported post format.');
+    if (args.status !== undefined && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(String(args.status))) throw new Error('Unsupported post status.');
+    if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
     const { row, data } = await readSnapshot(db, userId);
     const id = crypto.randomUUID();
     const post = {
@@ -261,8 +264,13 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     for (const [key, value] of Object.entries(updates)) {
       const field = fieldMap[key];
       if (!field) throw new Error(`Unsupported update field: ${key}`);
-      if (key === 'date' && !isDate(value)) throw new Error('date must use YYYY-MM-DD.');
+      if (key === 'date' && !isDate(value)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
       if (key === 'time' && !isTime(value)) throw new Error('time must use HH:mm.');
+      if (key === 'topic' && (typeof value !== 'string' || !value.trim() || value.length > 300)) throw new Error('topic must be a non-empty string of at most 300 characters.');
+      if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > 20000)) throw new Error(\`\${key} must be text within the allowed length.\`);
+      if (key === 'hashtags' && (!Array.isArray(value) || value.length > 5 || value.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
+      if (key === 'status' && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'].includes(String(value))) throw new Error('Unsupported post status.');
+      if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
       post[field] = value;
     }
     if (updates.date || updates.time) post.status = 'scheduled';
@@ -273,8 +281,9 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   if (name === 'create_idea') {
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     if (!title) throw new Error('title is required.');
-    if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use YYYY-MM-DD.');
+    if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use a real calendar date in YYYY-MM-DD format.');
     if (args.planned_time !== undefined && !isTime(args.planned_time)) throw new Error('planned_time must use HH:mm.');
+    if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 30 || args.tags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('tags must contain up to 30 text values.');
     const { row, data } = await readSnapshot(db, userId);
     const idea = {
       id: crypto.randomUUID(), createdAt: new Date().toISOString(), title,
