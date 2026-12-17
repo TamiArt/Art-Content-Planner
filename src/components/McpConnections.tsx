@@ -93,7 +93,7 @@ const McpConnections: React.FC = () => {
           <p>Gemini CLI:</p>
           <pre><code>{`gemini mcp add --transport http --header "Authorization: Bearer ${newToken}" art-content-planner ${MCP_ENDPOINT}`}</code></pre>
           <p>Claude Code:</p>
-          <pre><code>{`claude mcp add --transport http --header "Authorization: Bearer ${newToken}" art-content-planner ${MCP_ENDPOINT}`}</code></pre>
+          <pre><code>{`claude mcp add --transport http art-content-planner ${MCP_ENDPOINT} --header "Authorization: Bearer ${newToken}"`}</code></pre>
         </div>
       )}
 
