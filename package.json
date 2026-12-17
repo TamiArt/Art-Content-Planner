@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs"
+    "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs && node scripts/test-mcp.mjs"
   },
   "dependencies": {
     "react": "18.3.1",
@@ -83,8 +83,16 @@
     "react-dom": "18.3.1"
   },
   "peerDependenciesMeta": {
-    "react": { "optional": true },
-    "react-dom": { "optional": true }
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
   },
-  "pnpm": { "overrides": { "vite": "6.3.5" } }
+  "pnpm": {
+    "overrides": {
+      "vite": "6.3.5"
+    }
+  }
 }
