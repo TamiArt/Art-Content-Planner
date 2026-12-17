@@ -2,6 +2,7 @@ type McpStatement = {
   bind(...values: unknown[]): McpStatement;
   first<T>(): Promise<T | null>;
   run(): Promise<{ meta?: { changes?: number } }>;
+  all<T>(): Promise<{ results: T[] }>;
 };
 
 type McpDatabase = { prepare(query: string): McpStatement };
@@ -294,6 +295,9 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   if (request.method !== 'POST') {
     return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
   }
+  if (!(request.headers.get('Content-Type') ?? '').toLowerCase().includes('application/json')) {
+    return response({ error: 'Content-Type must be application/json' }, 415);
+  }
 
   const origin = request.headers.get('Origin');
   if (origin) {
@@ -312,6 +316,10 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   await env.DB.prepare('UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?')
     .bind(new Date().toISOString(), credential.id).run();
 
+  const accept = request.headers.get('Accept') ?? '';
+  if (!accept.includes('application/json') && !accept.includes('text/event-stream')) {
+    return response({ error: 'Accept must include application/json or text/event-stream' }, 406);
+  }
   const contentLength = Number(request.headers.get('Content-Length') ?? 0);
   if (contentLength > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
   const raw = await request.text();
@@ -363,11 +371,9 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     return response(rpcError(id, -32601, `Method not found: ${message.method}`));
   } catch (error) {
     const messageText = error instanceof Error ? error.message : 'Tool execution failed.';
-    const code = messageText.startsWith('REVISION_CONFLICT:') ? -32009 : -32000;
     return response({
       jsonrpc: '2.0', id,
       result: { isError: true, content: [{ type: 'text', text: messageText }] },
-      error: undefined,
     });
   }
 }
