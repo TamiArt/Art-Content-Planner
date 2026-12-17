@@ -16,8 +16,8 @@
 |---|---|
 | `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
 | `list_posts` | Read posts; filter by status, platform and date range |
-| `create_post` | Create a draft or calendar entry |
-| `update_post` | Update supported fields on an existing post |
+| `create_post` | Create a draft or calendar entry; optionally attach up to three public HTTPS image URLs |
+| `update_post` | Update supported fields and image URLs on an existing post |
 | `list_ideas` | Read the Idea Bank |
 | `create_idea` | Save an idea |
 
@@ -65,7 +65,8 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 
 ## Current limitations
 
-- Image/binary upload is not implemented. Do not claim an image generated in a chat is attached to a post.
+- MCP accepts up to three public HTTPS image URLs per post/idea. The editor displays these URLs as image previews.
+- Binary file upload from a chat/device is not implemented. A client must provide a public HTTPS URL; a private ChatGPT attachment or temporary sandbox link is not automatically transferred.
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
 - OAuth for ChatGPT is not implemented.
 - Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot.
