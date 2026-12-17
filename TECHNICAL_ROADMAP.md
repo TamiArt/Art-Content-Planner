@@ -158,7 +158,7 @@
 
 ## Текущий этап
 
-**Этап 0 — MCP: локальное ядро и regression suite укреплены; ожидается подтверждение CI на последнем коммите.** Проверки протокола, изоляции аккаунтов, CAS-конфликтов, сохранения snapshot, валидации аргументов и SQL migration добавлены. Остались typecheck и применение/проверка миграции на удалённой D1; production deployment не выполнен.
+**Этап 0 — MCP: локальное ядро и regression suite укреплены; GitHub Actions Quality checks прошёл на commit `d0d1b54e55f53f52c187598d3ef04ab94f80ec58` (`npm test` и `npm run build`).** Проверки протокола, изоляции аккаунтов, CAS-конфликтов, сохранения snapshot, валидации аргументов и SQL migration добавлены. Остались typecheck и применение/проверка миграции на удалённой D1; production deployment не выполнен. Подробности и границы проверки: [MCP_TEST_REPORT.md](./MCP_TEST_REPORT.md).
 
 **Этап 1 — клиенты: инструкции для Gemini CLI и Claude Code приведены к официальному синтаксису; реальные подключения и read/write smoke tests ещё не подтверждены. Manus требует подтверждения безопасного Bearer/OAuth механизма. ChatGPT custom MCP недоступен на текущем Free плане; OAuth отложен до наличия Business/Enterprise/Edu workspace.
 
