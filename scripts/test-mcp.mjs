@@ -78,6 +78,7 @@ class MemoryDatabase {
 }
 
 try {
+  await build({ entryPoints: ['worker/index.ts'], bundle: true, format: 'esm', platform: 'browser', write: false });
   const result = await build({ entryPoints: ['worker/mcp.ts'], bundle: true, format: 'esm', platform: 'node', write: false });
   const outputPath = join(temporaryDirectory, 'mcp.mjs');
   await writeFile(outputPath, result.outputFiles[0].contents);
