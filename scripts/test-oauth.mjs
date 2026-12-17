@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -91,6 +91,11 @@ class OAuthDb {
 }
 
 try {
+  const migration = await readFile(new URL('../worker/migrations/0003_mcp_oauth.sql', import.meta.url), 'utf8');
+  for (const table of ['oauth_clients', 'oauth_authorization_codes', 'oauth_access_tokens', 'oauth_refresh_tokens', 'oauth_login_attempts']) {
+    assert.match(migration, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}`, 'i'), `OAuth migration must create ${table}`);
+  }
+  assert.match(migration, /family_id TEXT NOT NULL/i, 'access tokens must be associated with a refresh-token family');
   const built = await build({ entryPoints: ['worker/oauth.ts'], bundle: true, format: 'esm', platform: 'node', write: false });
   const file = join(temp, 'oauth.mjs');
   await writeFile(file, built.outputFiles[0].contents);
