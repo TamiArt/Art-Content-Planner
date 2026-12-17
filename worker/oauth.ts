@@ -47,7 +47,7 @@ const bytesToHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toStr
 const hexToBytes = (value: string) => Uint8Array.from(value.match(/.{1,2}/g) ?? [], (pair) => Number.parseInt(pair, 16));
 const derivePassword = async (password: string, salt: Uint8Array, secret: string) => {
   const material = await crypto.subtle.importKey('raw', encoder.encode(`${password}:${secret}`), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100_000 }, material, 256);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: 100_000 }, material, 256);
   return bytesToHex(new Uint8Array(bits));
 };
 const verifyPassword = async (password: string, stored: string, secret: string) => {
