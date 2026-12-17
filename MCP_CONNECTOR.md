@@ -4,8 +4,8 @@
 
 - Configured target endpoint: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp` (production reachability and deployment are not yet verified from this branch).
 - Transport implementation: MCP Streamable HTTP, stateless JSON responses; supports JSON responses and protocol-version negotiation.
-- Authentication: personal Bearer token created in Settings; token hash only is stored in D1.
-- Token lifecycle: create, list metadata, revoke. The raw token is shown once.
+- Authentication: legacy per-client Bearer tokens remain supported; ChatGPT custom MCP uses OAuth 2.1 with authorization code + PKCE S256.
+- Legacy token lifecycle: create, list metadata, revoke. Raw Bearer tokens are shown once; only their hashes are stored in D1.
 - Account isolation: token resolves to one user ID; every read/write uses that ID.
 - Writes: update the existing `user_data` snapshot using revision compare-and-swap. Other collections and `__syncDeleted` tombstones are preserved.
 - No external AI API is called by the MCP server.
