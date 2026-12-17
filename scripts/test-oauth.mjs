@@ -199,6 +199,41 @@ try {
   }), env);
   assert.equal(replay.status, 400, 'refresh-token replay must be rejected');
   assert.equal(await authenticateOAuthAccessToken(db, rotated.access_token, resource), null, 'refresh-token reuse must revoke the token family');
+
+  const registration2 = await handleOAuthRequest(new Request(`${base}/oauth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Second ChatGPT connection', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
+  }), env);
+  const client2 = await registration2.json();
+  const verifier2 = 'zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA0123456789-._~';
+  const challenge2 = b64url(await digest(verifier2));
+  const authParams2 = new URLSearchParams({
+    response_type: 'code', client_id: client2.client_id, redirect_uri: redirectUri,
+    state: 'state-value-456', resource, scope: 'planner:read planner:write offline_access',
+    code_challenge: challenge2, code_challenge_method: 'S256',
+  });
+  const login2 = new URLSearchParams(authParams2);
+  login2.set('email', email); login2.set('password', password); login2.set('consent', 'yes');
+  const authorized2 = await handleOAuthRequest(new Request(`${base}/oauth/authorize`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: login2.toString(),
+  }), env);
+  const code2 = new URL(authorized2.headers.get('Location')).searchParams.get('code');
+  const exchange2 = new URLSearchParams({ grant_type: 'authorization_code', client_id: client2.client_id, code: code2, redirect_uri: redirectUri, code_verifier: verifier2, resource });
+  const response2 = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: exchange2.toString(),
+  }), env);
+  const tokens2 = await response2.json();
+  const revokeParams = new URLSearchParams({ client_id: client2.client_id, token: tokens2.access_token, token_type_hint: 'access_token' });
+  const revoked = await handleOAuthRequest(new Request(`${base}/oauth/revoke`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: revokeParams.toString(),
+  }), env);
+  assert.equal(revoked.status, 200);
+  assert.equal(await authenticateOAuthAccessToken(db, tokens2.access_token, resource), null, 'revoking an access token must revoke its token family');
+  const revokedRefresh = new URLSearchParams({ grant_type: 'refresh_token', client_id: client2.client_id, refresh_token: tokens2.refresh_token, resource });
+  const rejectedRefresh = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: revokedRefresh.toString(),
+  }), env);
+  assert.equal(rejectedRefresh.status, 400, 'revoking an access token must also invalidate its refresh token');
   console.log('OAuth discovery, DCR, PKCE authorization, account login/consent, resource binding, token exchange, refresh rotation and replay detection passed.');
 } finally {
   await rm(temp, { recursive: true, force: true });
