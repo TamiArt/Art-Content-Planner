@@ -31,3 +31,6 @@ jobs:
 
       - name: Build application
         run: npm run build
+
+      - name: Build Cloudflare Worker bundle
+        run: npm run build:worker
