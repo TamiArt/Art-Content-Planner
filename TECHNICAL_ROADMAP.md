@@ -9,7 +9,7 @@
 - До текущего этапа: аудит архитектуры и исправление Settings import preview выполнены.
 - `TECHNICAL_ROADMAP.md` создан и ведётся по этапам.
 - MCP backend, Bearer-токены, базовые tools и экран управления подключениями добавлены в ветку; миграция и production deploy ещё не выполнены. Поддержаны публичные HTTPS image URLs, но не бинарная загрузка из чата.
-- Gemini CLI и Claude Code имеют документированные команды подключения. ChatGPT Free не поддерживает добавление собственного удалённого MCP-сервера.
+- Gemini CLI и Claude Code имеют документированные команды подключения. Manus официально поддерживает custom remote MCP по URL; проверка Bearer header и реального подключения ещё впереди. ChatGPT Free не поддерживает добавление собственного удалённого MCP-сервера.
 - Текущий backend: Cloudflare Worker + D1; аккаунтная авторизация — HttpOnly session cookie; данные приложения хранятся одним snapshot в D1.
 - GitHub Actions: `npm test` и `npm run build` прошли успешно на текущем source snapshot (HEAD `3fe48a36144b3f2e005732821e2166143b427006`).
 - Vercel Preview deployment для ветки завершился успешно. Это preview, не production.
@@ -46,7 +46,7 @@
 ### P3 — AI-клиенты и Settings
 - [x] Gemini CLI: Streamable HTTP и Bearer; команда подключения добавлена в Settings и MCP_CONNECTOR.md.
 - [x] Claude Code: remote HTTP MCP и Bearer header подтверждены официальной документацией; команда добавлена в Settings и MCP_CONNECTOR.md.
-- [ ] Проверить реальное подключение в CLI пользователя.
+- [ ] Проверить реальное подключение Gemini CLI и Claude Code в CLI пользователя.\n- [ ] Manus: проверить конфигурацию custom remote MCP URL + Authorization Bearer header; выполнить tools/list, read и write smoke tests.
 - [ ] ChatGPT: OAuth 2.1 и custom MCP connection; Free plan не поддерживает custom remote MCP connection по текущей справке OpenAI.
 - [x] Settings: endpoint, создание/отзыв credentials, инструкции подключения, статус последнего доступа.
 - [ ] Проверить отдельно каждый клиент; не заявлять совместимость до реального теста.
@@ -74,7 +74,7 @@
 
 - **Gemini CLI:** официальная документация подтверждает Streamable HTTP и custom HTTP headers, включая Bearer token. Это подходящий первый клиент.
 - **ChatGPT:** custom MCP connection поддерживает Streamable HTTP и OAuth; актуальная справка указывает доступность custom MCP connections на Business и Enterprise/Edu. На текущем Free аккаунте пользователя подключение может быть недоступно — не обещать, пока это не проверено в интерфейсе.
-- **Claude Code:** поддержка MCP есть; конкретную конфигурацию удалённого HTTP endpoint и auth header необходимо сверить с актуальной официальной документацией и проверить на клиенте до отметки «готово».
+- **Claude Code:** поддержка удалённого HTTP MCP и Bearer header подтверждена официальной документацией; реальное подключение пользователя ещё требует проверки.\n- **Manus:** официальная документация подтверждает custom remote MCP server по URL и импорт JSON-конфигурации. Наш Streamable HTTP endpoint подходит по транспортному типу. Однако публичная инструкция Manus не уточняет настройку произвольного HTTP Authorization header; Bearer auth handshake и фактический вызов tools необходимо проверить. До этого Manus считается transport-compatible, но не end-to-end verified.
 - Единый сервер может обслуживать клиентов по одному MCP endpoint; различаться может способ настройки auth на стороне клиента.
 - Instagram auto-publishing не входит в MVP. MCP сначала управляет контентом внутри планнера.
 
@@ -119,4 +119,4 @@
 - 2026-12-17 — добавлен `MCP_CONNECTOR.md` с настройкой Gemini CLI и Claude Code. MCP regression tests, `npm test` и `npm run build` прошли успешно в GitHub Actions. Vercel Preview deployment успешен. Production migration/deploy и реальное подключение клиентов пока не подтверждены.
 - 2026-12-17 — выяснено по актуальной справке OpenAI: custom MCP connection доступен Business и Enterprise/Edu, но не Free. OAuth остаётся отдельной задачей; на Free аккаунте пользователя прямое подключение ChatGPT недоступно.
 
-- 2026-12-17 — CI прошёл на HEAD `3fe48a36144b3f2e005732821e2166143b427006`: тесты данных, sync, MCP auth/tools/rate-limit/media URL и frontend build успешны. Vercel Preview deployment завершён. Worker production deploy и D1 migration не выполнялись.
+- 2026-12-17 — проверена официальная документация Manus: custom remote MCP server можно добавить по URL или импортировать JSON-конфигурацию. В `MCP_CONNECTOR.md` добавлены шаги подключения и явно отмечено, что настройка Bearer header и end-to-end тест остаются непроверенными.\n- 2026-12-17 — CI прошёл на HEAD `3fe48a36144b3f2e005732821e2166143b427006`: тесты данных, sync, MCP auth/tools/rate-limit/media URL и frontend build успешны. Vercel Preview deployment завершён. Worker production deploy и D1 migration не выполнялись.
