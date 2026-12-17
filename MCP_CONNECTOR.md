@@ -1,0 +1,80 @@
+# Art Content Planner MCP
+
+## Status
+
+- MCP endpoint: `POST https://art-content-planner-api.plantcare-tami.workers.dev/mcp`.
+- Transport: MCP Streamable HTTP, stateless JSON responses.
+- Authentication: personal Bearer token created in Settings; token hash only is stored in D1.
+- Token lifecycle: create, list metadata, revoke. The raw token is shown once.
+- Account isolation: token resolves to one user ID; every read/write uses that ID.
+- Writes: update the existing `user_data` snapshot using revision compare-and-swap. Other collections and `__syncDeleted` tombstones are preserved.
+- No external AI API is called by the MCP server.
+
+## Available tools
+
+| Tool | Operation |
+|---|---|
+| `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
+| `list_posts` | Read posts; filter by status, platform and date range |
+| `create_post` | Create a draft or calendar entry |
+| `update_post` | Update supported fields on an existing post |
+| `list_ideas` | Read the Idea Bank |
+| `create_idea` | Save an idea |
+
+A post created with a date is assigned the `scheduled` status unless another allowed status is supplied. No date creates an unscheduled draft. Calendar entries are the same records as posts; there is no second calendar store.
+
+## Connect Gemini CLI
+
+1. Open Settings → AI-подключения (MCP) in Art Content Planner.
+2. Create a token with a clear name and copy it immediately.
+3. In a terminal, run:
+
+```bash
+gemini mcp add --transport http art-content-planner https://art-content-planner-api.plantcare-tami.workers.dev/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+4. Run `gemini mcp list` and verify the server is connected.
+
+## Connect Claude Code
+
+1. Create a separate token in Settings. Use a different token for each client.
+2. In a terminal, run:
+
+```bash
+claude mcp add --transport http art-content-planner https://art-content-planner-api.plantcare-tami.workers.dev/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+3. Run `claude mcp get art-content-planner` or `/mcp` to verify the connection.
+
+Never commit tokens to a repository or share them in screenshots. Revoke a lost token in Settings.
+
+## ChatGPT availability
+
+The MCP endpoint is designed for standard MCP clients. OpenAI's current custom MCP connection documentation lists Business and Enterprise/Edu availability; the user's Free plan does not currently provide a supported way to add this remote custom MCP server directly in ChatGPT. The server currently uses static Bearer tokens; a ChatGPT-compatible OAuth 2.1 authorization flow is a separate planned stage. Do not describe ChatGPT as connected until OAuth and account-plan access have both been verified.
+
+## Deploy and migrate
+
+From the repository root, after reviewing the migration:
+
+```bash
+npx wrangler d1 migrations apply art-content-planner-db --remote --config worker/wrangler.toml
+npx wrangler deploy --config worker/wrangler.toml
+```
+
+Apply the migration before deploying code that queries `mcp_tokens`. These commands require the repository owner's authenticated Cloudflare Wrangler session. No deployment was performed by the code changes in this branch.
+
+## Current limitations
+
+- Image/binary upload is not implemented. Do not claim an image generated in a chat is attached to a post.
+- Instagram publishing is not implemented. MCP creates and edits planner records only.
+- OAuth for ChatGPT is not implemented.
+- Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot.
+- The server does not expose delete tools.
+
+## Security
+
+- Use a separate token per client and revoke unused/lost tokens.
+- Tokens are 256-bit random secrets; only SHA-256 hashes are stored.
+- Maximum 10 active tokens per account.
+- Origin is checked when present. Add additional trusted browser origins only through the Worker `MCP_ALLOWED_ORIGINS` variable.
+- The MCP endpoint is not a public anonymous API.
