@@ -1,58 +1,67 @@
-# MCP hardening — test report
+# MCP capabilities — Stage 3 test report
 
-**Branch:** `chore/architecture-audit-baseline`  
-**Latest implementation commits:** `745adbeb55a75651834a60ba185405a3d8bb4c03`, `95a9d50f87012174576a21c9a26905511ca96460`  
-**CI:** Earlier baseline — PASS; new TypeScript gate exposed type errors and fixes are committed, but a post-fix green run is not yet recorded  
+**Branch:** feat/mcp-capabilities-image-idempotency  
+**Latest verified implementation commit:** 2d52a33e6c990f5b0adf68c3f635aa893e906286  
+**GitHub Actions:** PASS — [run #147](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50114129790)  
 **Runtime:** Node.js 22
 
-## Automated checks passed
+## Implemented
 
-The previous baseline workflow completed `npm test` and `npm run build`. A separate `tsc --noEmit` gate was added; its first run found existing Recharts typing mismatches and an incorrect ID-based merge for `SEOCluster`. Fixes were committed, but the fixed revision still needs a fresh CI run.
+### Expanded MCP toolset
 
-The MCP regression suite now covers:
+The server exposes ten tools: get_planner_overview, list_posts, create_post, update_post, list_ideas, create_idea, list_paintings, list_services, list_campaigns and upload_image.
 
-- MCP initialization and protocol-version negotiation.
-- Discovery of all six tools and JSON-RPC tool calls.
-- Post creation and update; Idea Bank creation.
-- Account isolation: a token for account B cannot read or update account A records.
-- Token ownership during revocation.
-- Origin rejection and Streamable HTTP Accept requirements.
-- Malformed JSON, invalid JSON-RPC requests, missing/unsupported protocol-version headers, unsupported methods and unknown tools.
-- Server-side validation of date, limit, HTTPS media URLs and update arguments.
-- Compare-and-swap revision conflict: a concurrent revision is not overwritten.
-- Preservation of unrelated collections and `__syncDeleted` tombstones.
-- Per-token rate limiting.
-- Static migration invariants: idempotent DDL, foreign key, indexes and database-level cap of ten active tokens per account.
+All list and mutation operations resolve the account exclusively from the authenticated MCP token. Existing records remain in the single canonical user_data snapshot; no second calendar or content store is introduced.
 
-The existing data compatibility and sync-conflict regression suites also pass.
+### Safe image upload
 
-The `npm ci` output also reports 11 dependency advisories (1 low, 3 moderate, 5 high, 2 critical). Package-level impact has not yet been triaged; dependency security review remains an open item and this report does not claim a clean dependency audit.
+- upload_image attaches an image to an existing post or idea in the authenticated account.
+- Accepts PNG, JPEG, WebP and GIF only; SVG and arbitrary MIME types are rejected.
+- Validates base64 syntax, a maximum decoded size of 180 KiB, and the file signature against the declared MIME type.
+- Limits each post/idea to three images.
+- Re-uploading the exact same image to the same record is treated as a duplicate and does not write another revision.
+- Uploaded bytes are stored as data URLs inside the canonical snapshot, so normal account sync carries the image with the record. No new D1 table, migration, R2 bucket or external storage binding is required.
+- External image references must be HTTPS, have no credentials or non-standard port, and cannot use localhost, metadata hosts or IP-literal hosts. The MCP server does not fetch external image URLs.
 
-## Security changes
+**Storage trade-off:** this bounded upload path is for small still images, not video or large original artwork. Inline image bytes increase the account snapshot size and are subject to the existing snapshot-size/database limits. EXIF metadata is retained; the server validates format/signature but does not decode and re-encode images to strip metadata.
 
-- Bearer scheme parsing is case-insensitive; malformed/oversized token values are rejected before hashing.
-- Request bodies are bounded and decoded as strict UTF-8.
-- Content-Type and Accept are checked.
-- Subsequent MCP requests must carry a supported `MCP-Protocol-Version` header.
-- Tool limits and input validation are enforced by the server, not only described in JSON Schema.
-- D1 enforces the maximum active-token count atomically, including concurrent token creation attempts.
-- Snapshot writes retain revision compare-and-swap semantics.
+### Idempotent create operations
 
-## Not verified / external blockers
+- create_post and create_idea accept optional caller-generated idempotency_key values (8–128 characters).
+- The canonical snapshot stores a payload fingerprint and the original created record with the key.
+- Repeating the same operation with the same key and arguments returns the original record without another write or revision increment.
+- Reusing a key with different arguments returns IDEMPOTENCY_KEY_REUSED.
+- The latest 200 idempotency records per account are retained.
+- Snapshot compare-and-swap remains in force. If concurrent writes race, the losing call returns a revision conflict; retrying with the same key returns the winning record.
 
-These are deliberately **not** marked as complete:
+## Automated checks
 
-1. **Remote D1 migration:** applied and verified on `art-content-planner-db` (`841f3c34-3c3e-4dab-87b8-adb1f4e88983`) only. The `mcp_tokens` table, two indexes, token-limit trigger and migration history entries for `0001_initial.sql` and `0002_mcp_tokens.sql` were confirmed. User row counts remain 2 users, 2 sessions and 2 user_data snapshots; mcp_tokens is empty. No PlantCare database was targeted.
-2. **Production Worker:** deployment and live endpoint health are not verified.
-3. **Gemini CLI and Claude Code:** official configuration syntax is documented, but actual installation, tool discovery, read/write smoke tests and token-revocation checks must be performed in the user's client environments.
-4. **Manus:** custom remote MCP URL setup is documented; the public guide does not confirm a secure custom HTTP Authorization header for that custom MCP flow. Do not send a Bearer token through an unverified field.
-5. **ChatGPT:** current OpenAI documentation lists Business and Enterprise/Edu workspaces for custom MCP connections. The current Free plan is not eligible. This server does not yet implement OAuth authorization-server metadata, authorization code + PKCE, refresh tokens or dynamic client registration.
-6. **TypeScript typecheck:** a dedicated `tsc --noEmit` gate now exists. Its first run exposed six errors in the Recharts tooltip/legend typings and SEOCluster merge. Fixes were committed; a green post-fix run remains unverified.
+GitHub Actions run #147 passed all quality steps on the Stage 3 branch:
 
-## Release decision
+1. npm ci
+2. TypeScript typecheck
+3. Data compatibility and sync-conflict regression tests
+4. MCP regression suite
+5. Vite production build
 
-**MCP protocol/unit hardening: PASS on the baseline revision; typecheck fixes are committed but awaiting CI confirmation.**  
-**Stage 0 as a production-ready deployment: NOT COMPLETE** until post-fix CI, dependency audit triage, Worker deployment, live protocol/read/write checks, and production account-isolation/revocation tests pass.  
-**Stage 1 client integrations: PARTIAL** until real client read/write tests are recorded; Manus and ChatGPT have the authentication/plan blockers above.
+The MCP regression suite covers protocol initialization, discovery of all ten tools, JSON-RPC tool calls, create/update post, create idea, account isolation, image signature/MIME validation, attachment and duplicate prevention, private-IP URL rejection, idempotent retries, idempotency-key payload mismatch, origin policy, malformed JSON, protocol headers, unsupported methods, input validation, revision conflicts, rate limiting, snapshot preservation and token revocation.
 
-No claim of a live external connection or production deployment is made by this report.
+## Database and deployment safety
+
+- No D1 schema change was introduced by Stage 3; no migration was added or applied.
+- No Cloudflare database was queried or modified during this stage.
+- No Worker deployment was performed.
+- Existing art-content-planner-db and all PlantCare databases remain untouched.
+- Before any future deployment or database operation, re-verify the ART Worker binding and exact D1 ID against the live Cloudflare account.
+
+## Remaining release checks
+
+- Production Worker deployment and live MCP protocol/read/write tests are not performed by this branch.
+- Production tenant-isolation, upload and idempotency tests remain to be run against a dedicated test account after deployment. Do not use important production content for write smoke tests.
+- The CI install reports 11 dependency advisories (1 low, 3 moderate, 5 high, 2 critical). They remain untriaged; this branch does not claim a clean dependency audit.
+- External MCP clients still require their own real connection tests. Documentation of a client command is not proof of a successful client connection.
+
+## Stage decision
+
+**Stage 3 code implementation and CI: PASS.**  
+**Production release: NOT YET VERIFIED** until the Worker is deployed intentionally and live tests are completed.
