@@ -15,8 +15,8 @@ class MemoryStatement {
     if (q.includes('FROM mcp_tokens WHERE token_hash')) {
       return [...this.database.tokens.values()].find((row) => row.token_hash === this.values[0] && !row.revoked_at) ?? null;
     }
-    if (q.includes('SELECT revision FROM user_data')) return this.database.snapshot ? { revision: this.database.snapshot.revision } : null;
-    if (q.includes('SELECT payload, revision FROM user_data')) return this.database.snapshot ? { ...this.database.snapshot } : null;
+    if (q.includes('SELECT revision FROM user_data')) { const row = this.database.snapshots.get(this.values[0]); return row ? { revision: row.revision } : null; }
+    if (q.includes('SELECT payload, revision FROM user_data')) { const row = this.database.snapshots.get(this.values[0]); return row ? { ...row } : null; }
     if (q.includes('COUNT(*) AS count FROM mcp_tokens')) return { count: [...this.database.tokens.values()].filter((row) => row.user_id === this.values[0] && !row.revoked_at).length };
     return null;
   }
@@ -56,8 +56,14 @@ class MemoryStatement {
     }
     if (q.startsWith('UPDATE user_data SET payload')) {
       const [payload, revision, updated_at, user_id, expected] = this.values;
-      if (!this.database.snapshot || this.database.snapshot.revision !== expected) return { meta: { changes: 0 } };
-      this.database.snapshot = { payload, revision, updated_at };
+      const current = this.database.snapshots.get(user_id);
+      if (!current || current.revision !== expected) return { meta: { changes: 0 } };
+      if (this.database.forceRevisionChangeForUser === user_id) {
+        this.database.snapshots.set(user_id, { ...current, revision: current.revision + 1 });
+        this.database.forceRevisionChangeForUser = null;
+        return { meta: { changes: 0 } };
+      }
+      this.database.snapshots.set(user_id, { payload, revision, updated_at });
       return { meta: { changes: 1 } };
     }
     return { meta: { changes: 0 } };
@@ -66,14 +72,13 @@ class MemoryStatement {
 
 class MemoryDatabase {
   tokens = new Map();
-  snapshot = {
-    payload: JSON.stringify({
-      version: '2.0.0', posts: [], ideas: [{ id: 'existing-idea', title: 'Keep me' }],
-      paintings: [], services: [], offers: [], campaigns: [], __syncDeleted: { posts: ['deleted-id'] },
-    }),
-    revision: 4,
-    updated_at: '2026-12-01T00:00:00.000Z',
-  };
+  snapshots = new Map([
+    [42, { payload: JSON.stringify({ version: '2.0.0', posts: [], ideas: [{ id: 'existing-idea', title: 'Keep me' }], paintings: [], services: [], offers: [], campaigns: [], __syncDeleted: { posts: ['deleted-id'] } }), revision: 4, updated_at: '2026-12-01T00:00:00.000Z' }],
+    [84, { payload: JSON.stringify({ version: '2.0.0', posts: [], ideas: [{ id: 'private-to-user-84', title: 'Private' }], paintings: [], services: [], offers: [], campaigns: [] }), revision: 1, updated_at: '2026-12-01T00:00:00.000Z' }],
+  ]);
+  forceRevisionChangeForUser = null;
+  get snapshot() { return this.snapshots.get(42); }
+  set snapshot(value) { this.snapshots.set(42, value); }
   prepare(query) { return new MemoryStatement(this, query); }
 }
 
@@ -89,14 +94,15 @@ try {
   assert.notEqual([...db.tokens.values()][0].token_hash, created.token, 'only token hash must be stored');
 
   const env = { DB: db, APP_ORIGIN: 'https://planner.example' };
-  const call = async (message) => {
+  const callWithToken = async (token, message, requestHeaders = {}) => {
     const response = await handleMcpRequest(new Request('https://planner.example/mcp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${created.token}` },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, ...requestHeaders },
       body: JSON.stringify(message),
     }), env);
     return { response, body: response.status === 202 ? null : await response.json() };
   };
+  const call = (message) => callWithToken(created.token, message);
 
   const initialized = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } });
   assert.equal(initialized.body.result.protocolVersion, '2025-11-25');
@@ -113,7 +119,31 @@ try {
   assert.equal(createdPost.body.result.structuredContent.post.status, 'scheduled');
   assert.equal(db.snapshot.revision, 5);
 
-  for (let index = 0; index < 57; index += 1) await call({ jsonrpc: '2.0', id: 10 + index, method: 'ping' });
+
+  const secondToken = await createMcpToken(db, 84, 'second-account');
+  const secondAccountRead = await callWithToken(secondToken.token, { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'list_ideas', arguments: {} } });
+  assert.equal(secondAccountRead.body.result.structuredContent.length, 1);
+  assert.equal(secondAccountRead.body.result.structuredContent[0].id, 'private-to-user-84', 'a token must read only its own account snapshot');
+  const crossAccountWrite = await callWithToken(secondToken.token, { jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'unauthorized overwrite' } } } });
+  assert.equal(crossAccountWrite.body.result.isError, true, 'a token must not update another account post');
+  assert.equal(JSON.parse(db.snapshots.get(84).payload).posts.length, 0);
+
+  const wrongOrigin = await callWithToken(created.token, { jsonrpc: '2.0', id: 32, method: 'ping' }, { Origin: 'https://attacker.example' });
+  assert.equal(wrongOrigin.response.status, 403, 'untrusted browser origins must be rejected');
+  const badAccept = await callWithToken(created.token, { jsonrpc: '2.0', id: 33, method: 'ping' }, { Accept: 'application/json' });
+  assert.equal(badAccept.response.status, 406, 'Streamable HTTP clients must advertise both supported response types');
+  const unsupported = await call({ jsonrpc: '2.0', id: 34, method: 'resources/list' });
+  assert.equal(unsupported.body.error.code, -32601);
+  const invalidTool = await call({ jsonrpc: '2.0', id: 35, method: 'tools/call', params: { name: 'not_a_tool', arguments: {} } });
+  assert.equal(invalidTool.body.error.code, -32602);
+
+  db.forceRevisionChangeForUser = 42;
+  const raced = await call({ jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'must not overwrite concurrent edit' } } } });
+  assert.equal(raced.body.result.isError, true, 'a stale revision must be reported as a tool error');
+  assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
+  assert.equal(db.snapshot.revision, 6, 'the concurrent revision must remain intact');
+
+  for (let index = 0; index < 45; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
   assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
@@ -126,7 +156,7 @@ try {
   assert.equal(await revokeMcpToken(db, 42, created.id), true);
   const unauthorized = await call({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.equal(unauthorized.response.status, 401);
-  console.log('MCP authentication, discovery, post creation, snapshot preservation and revocation checks passed.');
+  console.log('MCP protocol discovery, per-account isolation, origin policy, tool errors, revision conflict, rate limiting, snapshot preservation and revocation checks passed.');
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });
 }
