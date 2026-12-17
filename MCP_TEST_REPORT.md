@@ -26,6 +26,8 @@ The MCP regression suite now covers:
 
 The existing data compatibility and sync-conflict regression suites also pass.
 
+The `npm ci` output also reports 11 dependency advisories (1 low, 3 moderate, 5 high, 2 critical). Package-level impact has not yet been triaged; dependency security review remains an open item and this report does not claim a clean dependency audit.
+
 ## Security changes
 
 - Bearer scheme parsing is case-insensitive; malformed/oversized token values are rejected before hashing.
