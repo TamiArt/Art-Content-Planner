@@ -71,10 +71,10 @@ const resourceFor = (request: Request) => `${issuerFor(request)}${RESOURCE_PATH}
 const parseScopes = (value: string) => [...new Set(value.split(/\s+/).filter(Boolean))];
 const safeRedirect = (redirectUri: string, registered: string[]) => registered.includes(redirectUri);
 
-const page = (params: URLSearchParams, message = '') => {
+const page = (params: URLSearchParams, clientName: string, message = '') => {
   const fields = ['client_id', 'redirect_uri', 'response_type', 'scope', 'state', 'resource', 'code_challenge', 'code_challenge_method'].map((key) =>
     `<input type="hidden" name="${key}" value="${escapeHtml(params.get(key) ?? '')}">`).join('');
-  return html(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Подключение Art Content Planner</title><body style="margin:0;background:#f5f3f8;font:16px system-ui;color:#211d2b"><main style="max-width:440px;margin:8vh auto;padding:32px;background:white;border-radius:18px;box-shadow:0 12px 40px #211d2b18"><h1 style="font-size:24px;margin-top:0">Подключение Art Content Planner</h1><p>Войди в свой существующий аккаунт и разреши ChatGPT доступ к данным планировщика. Пароль используется только для проверки входа и не передаётся ChatGPT.</p>${message ? `<p role="alert" style="color:#a32136">${escapeHtml(message)}</p>` : ''}<form method="post" action="/oauth/authorize">${fields}<label style="display:block;margin:16px 0 6px">Электронная почта</label><input required type="email" name="email" autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #c9c3d1;border-radius:8px"><label style="display:block;margin:16px 0 6px">Пароль</label><input required type="password" name="password" autocomplete="current-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #c9c3d1;border-radius:8px"><label style="display:flex;gap:10px;align-items:flex-start;margin:20px 0"><input required type="checkbox" name="consent" value="yes" style="margin-top:4px"><span>Разрешаю этому MCP-подключению читать и изменять мои данные в Art Content Planner.</span></label><button type="submit" style="width:100%;padding:13px;border:0;border-radius:9px;background:#6b4ca5;color:white;font-weight:600">Войти и разрешить доступ</button></form><p style="font-size:12px;color:#716b78;margin-bottom:0">Подключение можно отозвать позднее в настройках аккаунта.</p></main></body></html>`);
+  return html(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Подключение Art Content Planner</title><body style="margin:0;background:#f5f3f8;font:16px system-ui;color:#211d2b"><main style="max-width:440px;margin:8vh auto;padding:32px;background:white;border-radius:18px;box-shadow:0 12px 40px #211d2b18"><h1 style="font-size:24px;margin-top:0">Подключение Art Content Planner</h1><p>Подключение запрашивает: <strong>${escapeHtml(clientName)}</strong>.</p><p>Войди в свой существующий аккаунт и разреши этому клиенту доступ к данным планировщика. Пароль используется только для проверки входа и не передаётся ChatGPT.</p>${message ? `<p role="alert" style="color:#a32136">${escapeHtml(message)}</p>` : ''}<form method="post" action="/oauth/authorize">${fields}<label style="display:block;margin:16px 0 6px">Электронная почта</label><input required type="email" name="email" autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #c9c3d1;border-radius:8px"><label style="display:block;margin:16px 0 6px">Пароль</label><input required type="password" name="password" autocomplete="current-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #c9c3d1;border-radius:8px"><label style="display:flex;gap:10px;align-items:flex-start;margin:20px 0"><input required type="checkbox" name="consent" value="yes" style="margin-top:4px"><span>Разрешаю этому MCP-подключению читать и изменять мои данные в Art Content Planner.</span></label><button type="submit" style="width:100%;padding:13px;border:0;border-radius:9px;background:#6b4ca5;color:white;font-weight:600">Войти и разрешить доступ</button></form><p style="font-size:12px;color:#716b78;margin-bottom:0">Подключение можно отозвать позднее в настройках аккаунта.</p></main></body></html>`);
 };
 
 const clientById = async (db: OAuthDatabase, clientId: string) =>
@@ -162,16 +162,16 @@ async function authorize(request: Request, env: OAuthEnv) {
   if (scopes.length === 0 || scopes.some((scope) => !allowedScopes.has(scope))) {
     return authErrorRedirect(redirectUri, state, issuer, 'invalid_scope', 'Requested scope is not supported.');
   }
-  if (request.method === 'GET') return page(params);
+  if (request.method === 'GET') return page(params, client.client_name);
   const email = (params.get('email') ?? '').trim().toLowerCase();
   const password = params.get('password') ?? '';
-  if (params.get('consent') !== 'yes') return page(params, 'Для продолжения необходимо подтвердить разрешение.');
+  if (params.get('consent') !== 'yes') return page(params, client.client_name, 'Для продолжения необходимо подтвердить разрешение.');
   const sourceIp = request.headers.get('CF-Connecting-IP') ?? 'unknown';
   const attemptKey = await sha256(`${email}:${sourceIp}`);
   const now = Date.now();
   const attempt = await env.DB.prepare('SELECT window_started_at, attempt_count, locked_until FROM oauth_login_attempts WHERE identifier_hash = ?')
     .bind(attemptKey).first<{ window_started_at: number; attempt_count: number; locked_until: number | null }>();
-  if (attempt?.locked_until && attempt.locked_until > now) return page(params, 'Слишком много неудачных попыток. Подожди 15 минут и попробуй снова.');
+  if (attempt?.locked_until && attempt.locked_until > now) return page(params, client.client_name, 'Слишком много неудачных попыток. Подожди 15 минут и попробуй снова.');
   const user = await env.DB.prepare('SELECT id, password_hash FROM users WHERE email = ?').bind(email)
     .first<{ id: number; password_hash: string }>();
   if (!user || password.length < 8 || !(await verifyPassword(password, user.password_hash, env.AUTH_SECRET))) {
@@ -183,7 +183,7 @@ async function authorize(request: Request, env: OAuthEnv) {
       await env.DB.prepare('UPDATE oauth_login_attempts SET attempt_count = ?, locked_until = ? WHERE identifier_hash = ?')
         .bind(nextCount, nextCount >= 8 ? now + 15 * 60 * 1000 : null, attemptKey).run();
     }
-    return page(params, 'Не удалось войти. Проверь почту и пароль.');
+    return page(params, client.client_name, 'Не удалось войти. Проверь почту и пароль.');
   }
   await env.DB.prepare('DELETE FROM oauth_login_attempts WHERE identifier_hash = ?').bind(attemptKey).run();
   const code = randomToken(32);
