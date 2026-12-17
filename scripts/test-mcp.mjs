@@ -12,6 +12,7 @@ class MemoryStatement {
   bind(...values) { this.values = values; return this; }
   async first() {
     const q = this.query;
+    if (q.includes('SELECT email FROM users WHERE id')) return { email: `account-${this.values[0]}@example.test` };
     if (q.includes('FROM mcp_tokens WHERE token_hash')) {
       return [...this.database.tokens.values()].find((row) => row.token_hash === this.values[0] && !row.revoked_at) ?? null;
     }
@@ -115,7 +116,12 @@ try {
   assert.equal(initialized.body.result.serverInfo.name, 'art-content-planner');
 
   const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_profile', 'get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  const profile = await call({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_profile', arguments: {} } });
+  assert.ok(profile.body.result.structuredContent.id.startsWith('acp_profile_'));
+  assert.equal(profile.body.result.structuredContent.email, 'account-42@example.test');
+  const secondProfile = await callWithToken((await createMcpToken(db, 84, 'profile-check')).token, { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'get_profile', arguments: {} } });
+  assert.notEqual(profile.body.result.structuredContent.id, secondProfile.body.result.structuredContent.id, 'different accounts must have distinct stable profile IDs');
 
   const createdPost = await call({
     jsonrpc: '2.0', id: 3, method: 'tools/call',
