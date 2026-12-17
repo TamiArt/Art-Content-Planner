@@ -97,7 +97,7 @@ try {
   const callWithToken = async (token, message, requestHeaders = {}) => {
     const response = await handleMcpRequest(new Request('https://planner.example/mcp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, ...requestHeaders },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25', Authorization: `Bearer ${token}`, ...requestHeaders },
       body: JSON.stringify(message),
     }), env);
     return { response, body: response.status === 202 ? null : await response.json() };
