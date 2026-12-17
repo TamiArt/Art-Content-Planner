@@ -12,7 +12,8 @@ Art Content Planner is a personal content operations workspace for an artist. It
 - **Routing/UI:** React Router; page-level features live in `src/pages`; shared layout and dialogs live in `src/components`; reusable primitives are in `src/app/components/ui`.
 - **Application state:** `src/context/AppContext.tsx` exposes app data, CRUD operations, authentication, import/export, and sync state.
 - **Local persistence:** `src/utils/storage.ts` stores the browser snapshot in localStorage. `storageSchema.ts` validates imported/loaded data and delegates version upgrades to `src/data/migrations/`.
-- **Remote API:** `worker/index.ts` is a Cloudflare Worker. It provides account registration/login/logout, session validation, and snapshot synchronization.
+- **Remote API:** `worker/index.ts` is a Cloudflare Worker. It provides account registration/login/logout, session validation, snapshot synchronization, MCP credential management, and the MCP HTTP route.
+- **MCP server:** `worker/mcp.ts` implements stateless Streamable HTTP, Bearer-token authentication, per-user tool access, and snapshot compare-and-swap writes. The D1 token table stores only SHA-256 hashes. Tools currently cover overview, post/idea reads, post create/update, and idea creation.
 - **Database:** Cloudflare D1, bound as `DB`; schema migrations are in `worker/migrations/`.
 - **Frontend/API routing:** the frontend calls same-origin `/api/*`; Vercel rewrites those requests to the Worker. Vite proxies `/api` to the configured API target during local development.
 - **Quality pipeline:** GitHub Actions installs dependencies, runs `npm test`, and runs the Vite production build.
@@ -41,7 +42,7 @@ Deletion metadata (`__syncDeleted`) is currently carried with the sync snapshot 
 | `src/utils/promptBuilder.ts` | AI prompt assembly |
 | `src/utils/storageSchema.ts` | Runtime validation and schema compatibility |
 | `src/utils/sync*.ts` | API client, conflict resolution, deletion metadata |
-| `worker/` | Authentication and remote snapshot API |
+| `worker/` | Authentication, remote snapshot API, MCP endpoint and token lifecycle |
 | `worker/migrations/` | D1 schema evolution |
 | `scripts/` | Node-based regression checks |
 
@@ -78,3 +79,13 @@ Keep business rules in domain utilities rather than embedding them in page compo
 ## Verification status
 
 The audit was based on repository source and configuration inspection. The GitHub connector used for this pass can read and write repository files but does not provide a local checkout/runtime for executing the project's test and build commands. Therefore no test or build result is claimed here. CI results should be checked after pushing the branch.
+
+
+## MCP integration (audit branch)
+
+- Endpoint: `POST /mcp`; transport: Streamable HTTP; JSON response mode; protocol version negotiation currently targets the 2025 MCP protocol versions.
+- Credentials are generated in Settings, scoped to the authenticated user, shown once, revocable, and stored as SHA-256 hashes in `mcp_tokens`.
+- MCP writes update the existing `user_data` snapshot using a revision compare-and-swap. The rest of the snapshot and `__syncDeleted` metadata are preserved. Conflicts are returned as tool errors; the server does not overwrite a newer revision.
+- Current tools: `get_planner_overview`, `list_posts`, `create_post`, `update_post`, `list_ideas`, `create_idea`.
+- `MCP_CONNECTOR.md` contains client setup and limitations. Gemini CLI and Claude Code support Bearer headers. ChatGPT custom MCP currently requires an eligible workspace plan; the user's Free plan is not eligible under current OpenAI documentation. OAuth is not implemented.
+- Image transfer and Instagram publishing are not implemented. No production migration or deployment has been performed by this branch change.
