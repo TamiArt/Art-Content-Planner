@@ -115,7 +115,7 @@ try {
   assert.equal(initialized.body.result.serverInfo.name, 'art-content-planner');
 
   const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.ok(tools.body.result.tools.some((tool) => tool.name === 'create_post'));
+  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
 
   const createdPost = await call({
     jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -125,6 +125,13 @@ try {
   assert.equal(createdPost.body.result.structuredContent.post.status, 'scheduled');
   assert.equal(db.snapshot.revision, 5);
   const saved = JSON.parse(db.snapshot.payload);
+  const updatedPost = await call({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: createdPost.body.result.structuredContent.post.id, updates: { caption: 'Updated caption' } } } });
+  assert.equal(updatedPost.body.result.structuredContent.post.aiResponse, 'Updated caption');
+  assert.equal(db.snapshot.revision, 6, 'updating a post must increment the canonical snapshot revision');
+  const createdIdea = await call({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'create_idea', arguments: { title: 'MCP test idea', description: 'Test idea description' } } });
+  assert.equal(createdIdea.body.result.structuredContent.idea.title, 'MCP test idea');
+  assert.equal(db.snapshot.revision, 7, 'creating an idea must use the same canonical snapshot');
+
 
   const secondToken = await createMcpToken(db, 84, 'second-account');
   const secondAccountRead = await callWithToken(secondToken.token, { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'list_ideas', arguments: {} } });
@@ -173,9 +180,9 @@ try {
   const raced = await call({ jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'must not overwrite concurrent edit' } } } });
   assert.equal(raced.body.result.isError, true, 'a stale revision must be reported as a tool error');
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
-  assert.equal(db.snapshot.revision, 6, 'the concurrent revision must remain intact');
+  assert.equal(db.snapshot.revision, 8, 'the concurrent revision must remain intact');
 
-  for (let index = 0; index < 46; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
+  for (let index = 0; index < 44; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
   assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
