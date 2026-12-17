@@ -1,4 +1,5 @@
 import { createMcpToken, handleMcpRequest, listMcpTokens, revokeMcpToken } from './mcp';
+import { handleOAuthRequest } from './oauth';
 
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -268,6 +269,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    try {
+      const oauthResponse = await handleOAuthRequest(request, env);
+      if (oauthResponse) return oauthResponse;
+    } catch (error) {
+      console.error('OAuth request failed', error);
+      return json({ error: 'OAuth request failed' }, 500);
+    }
     if (url.pathname === '/mcp') {
       try {
         return await handleMcpRequest(request, env);
