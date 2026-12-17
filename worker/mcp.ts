@@ -498,7 +498,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   }
 
   const authorization = request.headers.get('Authorization') ?? '';
-  const token = /^Bearer\\s+/i.test(authorization) ? authorization.replace(/^Bearer\\s+/i, '').trim() : '';
+  const token = /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : '';
   const resource = new URL(request.url).origin + '/mcp';
   const oauthIdentity = token.startsWith('acp_at_') ? await authenticateOAuthAccessToken(env.DB, token, resource) : null;
   let userId: number;
