@@ -99,7 +99,17 @@ const authErrorRedirect = (uri: string, state: string, issuer: string, error: st
   return Response.redirect(target.toString(), 302);
 };
 
+async function pruneOAuthArtifacts(env: OAuthEnv) {
+  const now = Date.now();
+  const retentionCutoff = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare('DELETE FROM oauth_authorization_codes WHERE expires_at < ?').bind(now - 24 * 60 * 60 * 1000).run();
+  await env.DB.prepare('DELETE FROM oauth_access_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND created_at < ?)').bind(now, retentionCutoff).run();
+  await env.DB.prepare('DELETE FROM oauth_refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND created_at < ?)').bind(now, retentionCutoff).run();
+  await env.DB.prepare('DELETE FROM oauth_login_attempts WHERE (locked_until IS NULL AND window_started_at < ?) OR (locked_until IS NOT NULL AND locked_until < ?)').bind(now - 24 * 60 * 60 * 1000, now - 24 * 60 * 60 * 1000).run();
+}
+
 async function registerClient(request: Request, env: OAuthEnv) {
+  await pruneOAuthArtifacts(env);
   const contentLength = Number(request.headers.get('Content-Length') ?? 0);
   if (contentLength > 16_384) return json({ error: 'invalid_client_metadata' }, 413);
   let body: Record<string, unknown>;
@@ -205,6 +215,7 @@ async function issueTokens(env: OAuthEnv, userId: number, clientId: string, reso
 }
 
 async function token(request: Request, env: OAuthEnv) {
+  await pruneOAuthArtifacts(env);
   const params = await formBody(request);
   const grantType = params.get('grant_type');
   const clientId = params.get('client_id') ?? '';
