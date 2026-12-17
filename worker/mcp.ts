@@ -371,7 +371,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
 
   const authorization = request.headers.get('Authorization') ?? '';
   const token = /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : '';
-  if (!token.startsWith('acp_mcp_')) return response({ error: 'Unauthorized' }, 401);
+  if (token.length !== 51 || !token.startsWith('acp_mcp_')) return response({ error: 'Unauthorized' }, 401);
   const tokenHash = await sha256(token);
   const credential = await env.DB.prepare(
     'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
@@ -390,8 +390,9 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   `).bind(nowIso, windowStart, windowStart, nowIso, credential.id, windowStart).run();
   if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
 
-  const accept = request.headers.get('Accept') ?? '';
-  if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+  const accept = (request.headers.get('Accept') ?? '').toLowerCase();
+  const acceptedTypes = accept.split(',').map((item) => item.split(';')[0].trim());
+  if (!acceptedTypes.includes('application/json') || !acceptedTypes.includes('text/event-stream')) {
     return response({ error: 'Accept must include both application/json and text/event-stream' }, 406);
   }
   const contentLength = Number(request.headers.get('Content-Length') ?? 0);
