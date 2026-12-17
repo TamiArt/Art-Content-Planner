@@ -209,6 +209,7 @@ const isSafeImageUrl = (value: unknown): value is string => {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
     const host = url.hostname.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+    if (host.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host)) return false;
     if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
         host === 'metadata.google.internal' || host === '169.254.169.254' ||
         /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.)/.test(host) ||
@@ -384,7 +385,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
     if (idempotencyKey) {
       const previous = await readIdempotency(data, name, idempotencyKey, args);
-      if (previous) return previous;
+      if (previous) return { ...previous, revision: row.revision };
     }
     const id = crypto.randomUUID();
     const post = {
