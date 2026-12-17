@@ -621,7 +621,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     }
     if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
     if (message.method === 'tools/list') {
-      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, securitySchemes: [{ type: 'oauth2', scopes: [['create_post', 'update_post', 'create_idea', 'upload_image'].includes(tool.name) ? 'planner:write' : 'planner:read'] }] })) } });
+      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, _meta: { ...(('_meta' in tool && tool._meta) ? tool._meta : {}), securitySchemes: [{ type: 'oauth2', scopes: [['create_post', 'update_post', 'create_idea', 'upload_image'].includes(tool.name) ? 'planner:write' : 'planner:read'] }] } })) } });
     }
     if (message.method === 'tools/call') {
       const params = isObject(message.params) ? message.params : {};
