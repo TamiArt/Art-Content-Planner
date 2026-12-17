@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const temp = await mkdtemp(join(tmpdir(), 'acp-oauth-test-'));
+const secret = 'test-auth-secret-that-is-long-enough';
+const email = 'artist@example.test';
+const password = 'correct-horse-battery-staple';
+const encoder = new TextEncoder();
+const toHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+const salt = crypto.getRandomValues(new Uint8Array(16));
+const material = await crypto.subtle.importKey('raw', encoder.encode(`${password}:${secret}`), 'PBKDF2', false, ['deriveBits']);
+const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100000 }, material, 256);
+const passwordHash = `${toHex(salt)}:${toHex(new Uint8Array(bits))}`;
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+const digest = async (value) => new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+
+class OAuthDbStatement {
+  constructor(db, query) { this.db = db; this.query = query.replace(/\\s+/g, ' ').trim(); this.values = []; }
+  bind(...values) { this.values = values; return this; }
+  async first() {
+    const q = this.query;
+    if (q.includes('FROM oauth_clients WHERE client_id')) return this.db.clients.get(this.values[0]) ?? null;
+    if (q.includes('FROM users WHERE email')) return this.values[0] === email ? { id: 17, password_hash: passwordHash } : null;
+    if (q.includes('FROM oauth_authorization_codes WHERE code_hash')) {
+      const row = this.db.codes.get(this.values[0]);
+      return row && !row.used_at ? row : null;
+    }
+    if (q.includes('FROM oauth_refresh_tokens WHERE token_hash')) return this.db.refresh.get(this.values[0]) ?? null;
+    return null;
+  }
+  async run() {
+    const q = this.query;
+    if (q.startsWith('INSERT INTO oauth_clients')) {
+      const [client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at] = this.values;
+      this.db.clients.set(client_id, { client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at });
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('INSERT INTO oauth_authorization_codes')) {
+      const [code_hash, client_id, user_id, redirect_uri, code_challenge, code_challenge_method, resource, scope, expires_at, created_at] = this.values;
+      this.db.codes.set(code_hash, { code_hash, client_id, user_id, redirect_uri, code_challenge, code_challenge_method, resource, scope, expires_at, created_at, used_at: null });
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('UPDATE oauth_authorization_codes')) {
+      const row = this.db.codes.get(this.values[1]);
+      if (!row || row.used_at || row.expires_at <= this.values[2]) return { meta: { changes: 0 } };
+      row.used_at = this.values[0];
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('INSERT INTO oauth_access_tokens')) {
+      const [token_hash, user_id, client_id, resource, scope, expires_at, created_at] = this.values;
+      this.db.access.set(token_hash, { token_hash, user_id, client_id, resource, scope, expires_at, created_at, revoked_at: null });
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('INSERT INTO oauth_refresh_tokens')) {
+      const [token_hash, user_id, client_id, resource, scope, family_id, expires_at, created_at] = this.values;
+      this.db.refresh.set(token_hash, { token_hash, user_id, client_id, resource, scope, family_id, expires_at, created_at, used_at: null, revoked_at: null });
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('UPDATE oauth_refresh_tokens SET used_at')) {
+      const row = this.db.refresh.get(this.values[1]);
+      if (!row || row.used_at || row.revoked_at) return { meta: { changes: 0 } };
+      row.used_at = this.values[0];
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('UPDATE oauth_access_tokens SET revoked_at')) {
+      for (const row of this.db.access.values()) if (row.client_id === this.values[1] && row.user_id === this.values[2] && !row.revoked_at) row.revoked_at = this.values[0];
+      return { meta: { changes: 1 } };
+    }
+    if (q.startsWith('UPDATE oauth_refresh_tokens SET revoked_at')) {
+      for (const row of this.db.refresh.values()) if (row.family_id === this.values[1] && !row.revoked_at) row.revoked_at = this.values[0];
+      return { meta: { changes: 1 } };
+    }
+    return { meta: { changes: 0 } };
+  }
+}
+class OAuthDb {
+  clients = new Map();
+  codes = new Map();
+  access = new Map();
+  refresh = new Map();
+  prepare(query) { return new OAuthDbStatement(this, query); }
+}
+
+try {
+  const built = await build({ entryPoints: ['worker/oauth.ts'], bundle: true, format: 'esm', platform: 'node', write: false });
+  const file = join(temp, 'oauth.mjs');
+  await writeFile(file, built.outputFiles[0].contents);
+  const { handleOAuthRequest, authenticateOAuthAccessToken } = await import(pathToFileURL(file).href);
+  const db = new OAuthDb();
+  const env = { DB: db, APP_ENV: 'test', AUTH_SECRET: secret };
+  const base = 'https://planner.example';
+  const resource = `${base}/mcp`;
+
+  const metadataResponse = await handleOAuthRequest(new Request(`${base}/.well-known/oauth-authorization-server`), env);
+  const metadata = await metadataResponse.json();
+  assert.equal(metadata.issuer, base);
+  assert.equal(metadata.authorization_response_iss_parameter_supported, true);
+  assert.deepEqual(metadata.code_challenge_methods_supported, ['S256']);
+  assert.equal(metadata.token_endpoint_auth_methods_supported.includes('none'), true);
+
+  const resourceResponse = await handleOAuthRequest(new Request(`${base}/.well-known/oauth-protected-resource/mcp`), env);
+  const resourceMetadata = await resourceResponse.json();
+  assert.equal(resourceMetadata.resource, resource);
+  assert.deepEqual(resourceMetadata.authorization_servers, [base]);
+
+  const redirectUri = 'https://chatgpt.com/connector/oauth/test-callback';
+  const registration = await handleOAuthRequest(new Request(`${base}/oauth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: 'ChatGPT test', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
+  }), env);
+  assert.equal(registration.status, 201);
+  const client = await registration.json();
+
+  const verifier = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~';
+  const challenge = b64url(await digest(verifier));
+  const authParams = new URLSearchParams({
+    response_type: 'code', client_id: client.client_id, redirect_uri: redirectUri,
+    state: 'state-value-123', resource, scope: 'planner:read planner:write offline_access',
+    code_challenge: challenge, code_challenge_method: 'S256',
+  });
+  const authPage = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${authParams}`), env);
+  assert.equal(authPage.status, 200);
+  assert.match(await authPage.text(), /Подключение Art Content Planner/);
+
+  authParams.set('email', email);
+  authParams.set('password', password);
+  authParams.set('consent', 'yes');
+  const authorized = await handleOAuthRequest(new Request(`${base}/oauth/authorize`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: authParams.toString(),
+  }), env);
+  assert.equal(authorized.status, 302);
+  const callback = new URL(authorized.headers.get('Location'));
+  assert.equal(callback.searchParams.get('state'), 'state-value-123');
+  assert.equal(callback.searchParams.get('iss'), base);
+  const code = callback.searchParams.get('code');
+  assert.ok(code);
+
+  const exchangeParams = new URLSearchParams({ grant_type: 'authorization_code', client_id: client.client_id, code, redirect_uri: redirectUri, code_verifier: verifier, resource });
+  const exchanged = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: exchangeParams.toString(),
+  }), env);
+  assert.equal(exchanged.status, 200);
+  const tokens = await exchanged.json();
+  assert.equal(tokens.token_type, 'Bearer');
+  assert.ok(tokens.access_token.startsWith('acp_at_'));
+  assert.ok(tokens.refresh_token.startsWith('acp_rt_'));
+  const identity = await authenticateOAuthAccessToken(db, tokens.access_token, resource);
+  assert.deepEqual(identity.scopes, ['planner:read', 'planner:write', 'offline_access']);
+  assert.equal(identity.userId, 17);
+  assert.equal(await authenticateOAuthAccessToken(db, tokens.access_token, `${base}/other`), null);
+
+  const refreshParams = new URLSearchParams({ grant_type: 'refresh_token', client_id: client.client_id, refresh_token: tokens.refresh_token, resource });
+  const refreshed = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: refreshParams.toString(),
+  }), env);
+  assert.equal(refreshed.status, 200);
+  const rotated = await refreshed.json();
+  assert.notEqual(rotated.refresh_token, tokens.refresh_token);
+  assert.equal(await authenticateOAuthAccessToken(db, tokens.access_token, resource), null);
+  const replay = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: refreshParams.toString(),
+  }), env);
+  assert.equal(replay.status, 400, 'refresh-token replay must be rejected');
+  assert.equal(await authenticateOAuthAccessToken(db, rotated.access_token, resource), null, 'refresh-token reuse must revoke the token family');
+  console.log('OAuth discovery, DCR, PKCE authorization, account login/consent, resource binding, token exchange, refresh rotation and replay detection passed.');
+} finally {
+  await rm(temp, { recursive: true, force: true });
+}
