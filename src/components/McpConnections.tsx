@@ -73,7 +73,7 @@ const McpConnections: React.FC = () => {
   return (
     <section className="card">
       <h2>AI-подключения (MCP)</h2>
-      <p>Подключите Claude Code или Gemini CLI к вашему планнеру. Каждый токен имеет доступ только к данным вашего аккаунта. Секрет показывается один раз.</p>
+      <p>Подключите Claude Code, Gemini CLI или Manus к вашему планнеру. Каждый токен имеет доступ только к данным вашего аккаунта. Создавайте отдельный токен для каждого агента. Секрет показывается один раз.</p>
       <div className="form-group">
         <label htmlFor="mcp-label">Название подключения</label>
         <input id="mcp-label" value={label} maxLength={60} onChange={(event) => setLabel(event.target.value)} />
@@ -97,7 +97,7 @@ const McpConnections: React.FC = () => {
         </div>
       )}
 
-      {error && <p className="settings-message settings-message-error" role="alert">{error}</p>}
+      <div className="import-warning">\n        <strong>Manus — удалённый MCP</strong>\n        <p>В Manus откройте Connectors → Create → Add MCP by URL и укажите адрес:</p>\n        <code>{MCP_ENDPOINT}</code>\n        <p>Для доступа нужен HTTP-заголовок <code>Authorization: Bearer &lt;ваш отдельный токен&gt;</code>. Возможность задать произвольный заголовок в текущей форме Manus ещё проверяется; до проверки не считайте подключение завершённым. Не помещайте токен в URL или prompt.</p>\n      </div>\n      {error && <p className="settings-message settings-message-error" role="alert">{error}</p>}
       <h3>Подключения</h3>
       {tokens.length === 0 ? <p>Пока нет созданных подключений.</p> : (
         <ul>
@@ -110,7 +110,7 @@ const McpConnections: React.FC = () => {
           ))}
         </ul>
       )}
-      <p><small>ChatGPT custom MCP подключение доступно не на всех тарифах. На бесплатном аккаунте оно может быть недоступно. Публикация в Instagram напрямую пока не поддерживается.</small></p>
+      <p><small>Manus поддерживает custom remote MCP URL; настройка Bearer-заголовка требует проверки. ChatGPT custom MCP подключение доступно не на всех тарифах. На бесплатном аккаунте оно может быть недоступно. Публикация в Instagram напрямую пока не поддерживается.</small></p>
     </section>
   );
 };
