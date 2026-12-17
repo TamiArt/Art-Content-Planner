@@ -11,6 +11,7 @@ type OAuthClient = {
   client_id: string;
   client_name: string;
   redirect_uris: string;
+  grant_types: string;
   token_endpoint_auth_method: string;
 };
 
@@ -77,7 +78,7 @@ const page = (params: URLSearchParams, message = '') => {
 };
 
 const clientById = async (db: OAuthDatabase, clientId: string) =>
-  db.prepare('SELECT client_id, client_name, redirect_uris, token_endpoint_auth_method FROM oauth_clients WHERE client_id = ?')
+  db.prepare('SELECT client_id, client_name, redirect_uris, grant_types, token_endpoint_auth_method FROM oauth_clients WHERE client_id = ?')
     .bind(clientId).first<OAuthClient>();
 
 const validateRedirectUri = (value: unknown) => {
@@ -120,11 +121,11 @@ async function registerClient(request: Request, env: OAuthEnv) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid client metadata');
   } catch { return json({ error: 'invalid_client_metadata' }, 400); }
   const redirects = body.redirect_uris;
-  const grantTypes = Array.isArray(body.grant_types) ? body.grant_types : ['authorization_code'];
+  const grantTypes = Array.isArray(body.grant_types) ? body.grant_types : ['authorization_code', 'refresh_token'];
   const responseTypes = Array.isArray(body.response_types) ? body.response_types : ['code'];
   if (!Array.isArray(redirects) || redirects.length < 1 || redirects.length > 10 ||
       !redirects.every(validateRedirectUri) ||
-      !grantTypes.includes('authorization_code') || !responseTypes.includes('code') ||
+      !grantTypes.includes('authorization_code') || !grantTypes.every((grant) => ['authorization_code', 'refresh_token'].includes(String(grant))) || !responseTypes.includes('code') || !responseTypes.every((type) => type === 'code') ||
       (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== 'none')) {
     return json({ error: 'invalid_client_metadata' }, 400);
   }
@@ -137,7 +138,7 @@ async function registerClient(request: Request, env: OAuthEnv) {
   const name = typeof body.client_name === 'string' ? body.client_name.trim().slice(0, 100) : 'MCP client';
   await env.DB.prepare('INSERT INTO oauth_clients(client_id, client_name, registration_source_hash, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(clientId, name || 'MCP client', sourceHash, JSON.stringify(redirects), JSON.stringify(grantTypes), JSON.stringify(responseTypes), 'none', new Date().toISOString()).run();
-  return json({ client_id: clientId, client_name: name || 'MCP client', redirect_uris: redirects, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }, 201);
+  return json({ client_id: clientId, client_name: name || 'MCP client', redirect_uris: redirects, grant_types: grantTypes, response_types: ['code'], token_endpoint_auth_method: 'none' }, 201);
 }
 
 async function authorize(request: Request, env: OAuthEnv) {
@@ -197,14 +198,14 @@ async function authorize(request: Request, env: OAuthEnv) {
   return Response.redirect(target.toString(), 302);
 }
 
-async function issueTokens(env: OAuthEnv, userId: number, clientId: string, resource: string, scope: string, familyId = randomToken(16)) {
+async function issueTokens(env: OAuthEnv, userId: number, clientId: string, resource: string, scope: string, allowRefresh: boolean, familyId = randomToken(16)) {
   const accessToken = `acp_at_${randomToken()}`;
   const now = new Date();
   const accessExpires = now.getTime() + ACCESS_TTL * 1000;
   await env.DB.prepare('INSERT INTO oauth_access_tokens(token_hash, user_id, client_id, resource, scope, expires_at, created_at, family_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(await sha256(accessToken), userId, clientId, resource, scope, accessExpires, now.toISOString(), familyId).run();
   const issued: Record<string, unknown> = { access_token: accessToken, token_type: 'Bearer', expires_in: ACCESS_TTL, scope };
-  if (parseScopes(scope).includes('offline_access')) {
+  if (allowRefresh && parseScopes(scope).includes('offline_access')) {
     const refreshToken = `acp_rt_${randomToken()}`;
     const refreshExpires = now.getTime() + REFRESH_TTL * 1000;
     await env.DB.prepare('INSERT INTO oauth_refresh_tokens(token_hash, user_id, client_id, resource, scope, family_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -221,6 +222,8 @@ async function token(request: Request, env: OAuthEnv) {
   const clientId = params.get('client_id') ?? '';
   const client = await clientById(env.DB, clientId);
   if (!client || client.token_endpoint_auth_method !== 'none') return json({ error: 'invalid_client' }, 401);
+  const registeredGrants = JSON.parse(client.grant_types) as string[];
+  if (!registeredGrants.includes(String(grantType))) return json({ error: 'unsupported_grant_type' }, 400);
   if (grantType === 'authorization_code') {
     const code = params.get('code') ?? '';
     const redirectUri = params.get('redirect_uri') ?? '';
@@ -237,7 +240,7 @@ async function token(request: Request, env: OAuthEnv) {
     const consumed = await env.DB.prepare('UPDATE oauth_authorization_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?')
       .bind(new Date().toISOString(), codeHash, Date.now()).run();
     if ((consumed.meta?.changes ?? 0) !== 1) return json({ error: 'invalid_grant' }, 400);
-    return json(await issueTokens(env, record.user_id, clientId, resource, record.scope));
+    return json(await issueTokens(env, record.user_id, clientId, resource, record.scope, registeredGrants.includes('refresh_token')));
   }
   if (grantType === 'refresh_token') {
     const refresh = params.get('refresh_token') ?? '';
@@ -259,7 +262,7 @@ async function token(request: Request, env: OAuthEnv) {
     if ((used.meta?.changes ?? 0) !== 1) return json({ error: 'invalid_grant' }, 400);
     await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
       .bind(new Date().toISOString(), record.family_id).run();
-    return json(await issueTokens(env, record.user_id, clientId, resource, record.scope, record.family_id));
+    return json(await issueTokens(env, record.user_id, clientId, resource, record.scope, true, record.family_id));
   }
   return json({ error: 'unsupported_grant_type' }, 400);
 }
