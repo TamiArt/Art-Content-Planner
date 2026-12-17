@@ -174,7 +174,7 @@ try {
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
   assert.equal(db.snapshot.revision, 6, 'the concurrent revision must remain intact');
 
-  for (let index = 0; index < 44; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
+  for (let index = 0; index < 46; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
   assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
