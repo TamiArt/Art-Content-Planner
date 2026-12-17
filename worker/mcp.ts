@@ -48,7 +48,7 @@ const readBoundedBody = async (request: Request): Promise<string> => {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 };
 
 const response = (body: unknown, status = 200): Response =>
@@ -265,6 +265,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
     if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
     if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
+    for (const key of ['idea', 'caption', 'visual_scenario', 'cta']) if (args[key] !== undefined && typeof args[key] !== 'string') throw new Error(`${key} must be text.`);
     if (args.format !== undefined && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'].includes(String(args.format))) throw new Error('Unsupported post format.');
     if (args.status !== undefined && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(String(args.status))) throw new Error('Unsupported post status.');
     if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
@@ -312,7 +313,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
       post[field] = value;
     }
-    if (updates.date || updates.time) post.status = 'scheduled';
+    if ((Object.prototype.hasOwnProperty.call(updates, 'date') || Object.prototype.hasOwnProperty.call(updates, 'time')) && !Object.prototype.hasOwnProperty.call(updates, 'status')) post.status = 'scheduled';
     const saved = await saveSnapshot(db, userId, row, data);
     return { post, ...saved };
   }
@@ -320,6 +321,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   if (name === 'create_idea') {
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     if (!title) throw new Error('title is required.');
+    if (args.description !== undefined && (typeof args.description !== 'string' || args.description.length > 10000)) throw new Error('description must be text within the allowed length.');
     if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use a real calendar date in YYYY-MM-DD format.');
     if (args.planned_time !== undefined && !isTime(args.planned_time)) throw new Error('planned_time must use HH:mm.');
     if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 30 || args.tags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('tags must contain up to 30 text values.');
@@ -356,7 +358,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   }
 
   const authorization = request.headers.get('Authorization') ?? '';
-  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  const token = /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : '';
   if (!token.startsWith('acp_mcp_')) return response({ error: 'Unauthorized' }, 401);
   const tokenHash = await sha256(token);
   const credential = await env.DB.prepare(
@@ -377,8 +379,8 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
 
   const accept = request.headers.get('Accept') ?? '';
-  if (!accept.includes('application/json') && !accept.includes('text/event-stream')) {
-    return response({ error: 'Accept must include application/json or text/event-stream' }, 406);
+  if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+    return response({ error: 'Accept must include both application/json and text/event-stream' }, 406);
   }
   const contentLength = Number(request.headers.get('Content-Length') ?? 0);
   if (contentLength > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
