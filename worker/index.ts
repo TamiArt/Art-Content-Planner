@@ -1,7 +1,10 @@
+import { createMcpToken, handleMcpRequest, listMcpTokens, revokeMcpToken } from './mcp';
+
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T>(): Promise<T | null>;
-  run(): Promise<unknown>;
+  run(): Promise<{ meta?: { changes?: number } }>;
+  all<T>(): Promise<{ results: T[] }>;
 }
 
 interface D1Database {
@@ -13,6 +16,7 @@ interface Env {
   APP_ENV: string;
   APP_ORIGIN: string;
   AUTH_SECRET: string;
+  MCP_ALLOWED_ORIGINS?: string;
 }
 
 type UserRow = { id: number; email: string };
@@ -197,6 +201,36 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   const user = await currentUser(request, env);
   if (!user) return json({ error: 'Требуется вход в аккаунт' }, 401);
 
+  if (route === 'GET /api/mcp/tokens') {
+    const result = await listMcpTokens(env.DB, user.id);
+    return json({ tokens: result.results ?? [] });
+  }
+
+  if (route === 'POST /api/mcp/tokens') {
+    const body = await readJson(request);
+    const label = typeof body.label === 'string' ? body.label.trim().slice(0, 60) : '';
+    if (!label) return json({ error: 'Укажите название подключения' }, 400);
+    const active = await env.DB.prepare(
+      'SELECT COUNT(*) AS count FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL',
+    ).bind(user.id).first<{ count: number }>();
+    if ((active?.count ?? 0) >= 10) return json({ error: 'Можно создать не более 10 активных подключений' }, 429);
+    try {
+      const token = await createMcpToken(env.DB, user.id, label);
+      return json({ token }, 201);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('maximum active MCP tokens reached')) {
+        return json({ error: 'Можно создать не более 10 активных подключений' }, 429);
+      }
+      throw error;
+    }
+  }
+
+  const revokeMatch = url.pathname.match(/^\/api\/mcp\/tokens\/([0-9a-f-]{36})$/i);
+  if (request.method === 'DELETE' && revokeMatch) {
+    const revoked = await revokeMcpToken(env.DB, user.id, revokeMatch[1]);
+    return revoked ? json({ revoked: true }) : json({ error: 'Подключение не найдено или уже отозвано' }, 404);
+  }
+
   if (route === 'GET /api/sync') {
     const row = await env.DB.prepare('SELECT payload, revision, updated_at FROM user_data WHERE user_id = ?')
       .bind(user.id).first<SyncRow>();
@@ -234,6 +268,14 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/mcp') {
+      try {
+        return await handleMcpRequest(request, env);
+      } catch (error) {
+        console.error('MCP request failed', error);
+        return json({ error: 'MCP request failed' }, 500);
+      }
+    }
     if (request.method === 'GET' && url.pathname === '/') {
       return json({ name: 'Art Content Planner API', status: 'ok', environment: env.APP_ENV });
     }

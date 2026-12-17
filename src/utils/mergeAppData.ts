@@ -8,6 +8,12 @@ const mergeEntities = <T extends Entity>(current: T[], imported: T[]): T[] => {
   return Array.from(merged.values());
 };
 
+const mergeNamedEntities = <T extends { name: string }>(current: T[], imported: T[]): T[] => {
+  const merged = new Map(current.map((entity) => [entity.name, entity]));
+  imported.forEach((entity) => merged.set(entity.name, entity));
+  return Array.from(merged.values());
+};
+
 /**
  * Combines exports created on different devices. Imported entities win when
  * both files contain the same id; unique local entities are kept.
@@ -26,7 +32,7 @@ export const mergeAppData = (current: AppData, imported: AppData): AppData => ({
   storySequences: mergeEntities(current.storySequences, imported.storySequences),
   rubrics: mergeEntities(current.rubrics, imported.rubrics),
   contentBalance: imported.contentBalance,
-  seoCluster: mergeEntities(current.seoCluster, imported.seoCluster),
+  seoCluster: mergeNamedEntities(current.seoCluster, imported.seoCluster),
   version: imported.version,
   lastUpdated: new Date().toISOString(),
 });

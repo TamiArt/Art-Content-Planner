@@ -85,6 +85,7 @@ export interface Post {
   onScreenTextKeywords?: string[];
   captionFirstLine?: string;
   altText?: string;
+  mediaUrls?: string[];
   contentBalanceSlot?: ContentGoal;
 }
 
