@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
   label TEXT NOT NULL,
   created_at TEXT NOT NULL,
   last_used_at TEXT,
+  rate_window_started_at TEXT,
+  rate_window_count INTEGER NOT NULL DEFAULT 0,
   revoked_at TEXT,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
