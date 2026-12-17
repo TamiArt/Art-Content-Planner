@@ -9,7 +9,7 @@
 
 ### Expanded MCP toolset
 
-The server exposes ten tools: get_planner_overview, list_posts, create_post, update_post, list_ideas, create_idea, list_paintings, list_services, list_campaigns and upload_image.
+The server exposes eleven tools, including `get_profile` for stable account identity: get_planner_overview, list_posts, create_post, update_post, list_ideas, create_idea, list_paintings, list_services, list_campaigns and upload_image.
 
 All list and mutation operations resolve the account exclusively from the authenticated MCP token. Existing records remain in the single canonical user_data snapshot; no second calendar or content store is introduced.
 
@@ -44,7 +44,7 @@ GitHub Actions run #147 passed all quality steps on the Stage 3 branch:
 4. MCP regression suite
 5. Vite production build
 
-The MCP regression suite covers protocol initialization, discovery of all ten tools, JSON-RPC tool calls, create/update post, create idea, account isolation, image signature/MIME validation, attachment and duplicate prevention, private-IP URL rejection, idempotent retries, idempotency-key payload mismatch, origin policy, malformed JSON, protocol headers, unsupported methods, input validation, revision conflicts, rate limiting, snapshot preservation and token revocation.
+The MCP regression suite covers protocol initialization, discovery of all eleven tools, JSON-RPC tool calls, create/update post, create idea, account isolation, image signature/MIME validation, attachment and duplicate prevention, private-IP URL rejection, idempotent retries, idempotency-key payload mismatch, origin policy, malformed JSON, protocol headers, unsupported methods, input validation, revision conflicts, rate limiting, snapshot preservation and token revocation.
 
 ## Database and deployment safety
 
@@ -81,7 +81,7 @@ The MCP regression suite covers protocol initialization, discovery of all ten to
 ### Security and release checks still pending
 
 - The first CI run for the initial OAuth implementation failed at TypeScript typecheck due to a Web Crypto salt type mismatch. The type was corrected in a follow-up commit; the next CI result must be checked before claiming a pass.
-- Review OAuth login brute-force protections and add/verify rate limiting before production.
+- OAuth login attempts are throttled by a hashed email/IP identifier (eight failures lock the identifier for 15 minutes); dynamic client registration is capped at 20 registrations per source IP per 24 hours. These controls still require live operational validation.
 - Review OAuth DCR client registration quotas and cleanup/retention for expired codes/tokens.
 - Apply migration `0003_mcp_oauth.sql` only after re-verifying the exact ART CONTENT PLANNER Worker binding and D1 database ID. No database operation has been performed in this stage.
 - Deploy only after CI and security review; no Worker deployment or production MCP test has been performed.
