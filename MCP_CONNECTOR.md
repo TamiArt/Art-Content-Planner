@@ -48,6 +48,21 @@ claude mcp add --transport http art-content-planner https://art-content-planner-
 
 Never commit tokens to a repository or share them in screenshots. Revoke a lost token in Settings.
 
+## Connect Manus
+
+Manus officially supports custom remote MCP servers added by URL or imported from an MCP JSON configuration. The Art Content Planner endpoint uses MCP Streamable HTTP, so it is compatible at the transport/protocol level.
+
+1. In Art Content Planner, open Settings → AI-подключения (MCP).
+2. Create a separate token named `Manus` and copy it once.
+3. In Manus, open Connectors → Create → Add MCP by URL (or Custom MCP → Import MCP by JSON).
+4. Use this server URL: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp`.
+5. Configure the token as an HTTP `Authorization: Bearer <token>` header if the current Manus custom MCP configuration exposes custom request headers. Do not put the token in the URL or share it in a prompt.
+6. Verify that Manus discovers all six planner tools and can call `get_planner_overview` before using write tools.
+
+**Verification status:** Manus documents custom remote MCP URL support, but its public setup guide does not specify the exact custom-header authentication controls. Because this server currently requires a Bearer header, the end-to-end Manus authentication handshake remains unverified. Do not mark Manus as fully connected until the header can be configured and a read/write test succeeds.
+
+Official Manus setup: https://manus.im/features/connectors and https://manus.im/docs/integrations/mcp-connectors.
+
 ## ChatGPT availability
 
 The MCP endpoint is designed for standard MCP clients. OpenAI's current custom MCP connection documentation lists Business and Enterprise/Edu availability; the user's Free plan does not currently provide a supported way to add this remote custom MCP server directly in ChatGPT. The server currently uses static Bearer tokens; a ChatGPT-compatible OAuth 2.1 authorization flow is a separate planned stage. Do not describe ChatGPT as connected until OAuth and account-plan access have both been verified.
@@ -68,7 +83,7 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 - MCP accepts up to three public HTTPS image URLs per post/idea. The editor displays these URLs as image previews.
 - Binary file upload from a chat/device is not implemented. A client must provide a public HTTPS URL; a private ChatGPT attachment or temporary sandbox link is not automatically transferred.
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
-- OAuth for ChatGPT is not implemented.
+- OAuth for ChatGPT is not implemented.\n- Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
 - Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot.
 - The server does not expose delete tools.
 
