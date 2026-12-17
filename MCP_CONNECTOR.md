@@ -58,7 +58,7 @@ Never commit tokens to a repository or share them in screenshots. Revoke a lost 
 A command being accepted is not proof that the server is connected. For each client, record all of the following:
 
 1. The client reports the server as connected (not merely configured).
-2. Tool discovery returns the six tools listed above.
+2. Tool discovery returns the ten tools listed above.
 3. A read call to `get_planner_overview` returns the expected account's counts.
 4. A read call to `list_posts` returns only that account's records.
 5. In a dedicated test account or with a clearly labelled temporary draft, call `create_post`; confirm the same post ID appears in the web editor and in a second MCP read.
@@ -85,7 +85,7 @@ Manus officially documents adding a custom remote MCP server by URL or importing
 3. In Manus, open Connectors → Create → Add MCP by URL (or Custom MCP → Import MCP by JSON).
 4. Use this server URL: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp`.
 5. Configure the token as an HTTP `Authorization: Bearer <token>` header if the current Manus custom MCP configuration exposes custom request headers. Do not put the token in the URL or share it in a prompt.
-6. Verify that Manus discovers all six planner tools and can call `get_planner_overview` before using write tools.
+6. Verify that Manus discovers all ten planner tools and can call `get_planner_overview` before using write tools.
 
 **Verification status:** Manus URL configuration is documented, but secure Bearer-header configuration is not confirmed. Do not paste the token into the URL, a prompt, or an ordinary API-key field unless Manus explicitly documents that field as an HTTP Authorization header for custom MCP requests. Do not mark Manus as connected until a secure supported auth path and real read/write calls are verified.
 
