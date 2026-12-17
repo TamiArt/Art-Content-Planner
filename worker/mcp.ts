@@ -27,6 +27,30 @@ const MCP_PROTOCOL_VERSION = '2025-11-25';
 const MAX_MCP_BODY = 1_000_000;
 const textEncoder = new TextEncoder();
 
+const readBoundedBody = async (request: Request): Promise<string> => {
+  const reader = request.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    total += part.value.byteLength;
+    if (total > MAX_MCP_BODY) {
+      await reader.cancel();
+      throw new Error('MCP payload too large.');
+    }
+    chunks.push(part.value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+};
+
 const response = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -325,8 +349,18 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
   ).bind(tokenHash).first<{ id: string; user_id: number }>();
   if (!credential) return response({ error: 'Unauthorized' }, 401);
-  await env.DB.prepare('UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?')
-    .bind(new Date().toISOString(), credential.id).run();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const windowStart = new Date(now.getTime() - 60_000).toISOString();
+  const rateUpdate = await env.DB.prepare(`
+    UPDATE mcp_tokens
+    SET last_used_at = ?,
+        rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
+        rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
+    WHERE id = ? AND revoked_at IS NULL
+      AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
+  `).bind(nowIso, windowStart, windowStart, nowIso, credential.id, windowStart).run();
+  if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
 
   const accept = request.headers.get('Accept') ?? '';
   if (!accept.includes('application/json') && !accept.includes('text/event-stream')) {
@@ -334,8 +368,9 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   }
   const contentLength = Number(request.headers.get('Content-Length') ?? 0);
   if (contentLength > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
-  const raw = await request.text();
-  if (raw.length > MAX_MCP_BODY) return response({ error: 'Payload too large' }, 413);
+  let raw: string;
+  try { raw = await readBoundedBody(request); }
+  catch { return response({ error: 'Payload too large' }, 413); }
   let message: unknown;
   try { message = JSON.parse(raw); } catch { return response(rpcError(null, -32700, 'Parse error'), 400); }
   if (!isObject(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
