@@ -107,7 +107,7 @@ try {
 
   const createdPost = await call({
     jsonrpc: '2.0', id: 3, method: 'tools/call',
-    params: { name: 'create_post', arguments: { topic: 'MCP test post', caption: 'Test caption', date: '2026-12-20', time: '10:30' } },
+    params: { name: 'create_post', arguments: { topic: 'MCP test post', caption: 'Test caption', date: '2026-12-20', time: '10:30', media_urls: ['https://cdn.example.test/art.png'] } },
   });
   assert.equal(createdPost.body.result.structuredContent.post.topic, 'MCP test post');
   assert.equal(createdPost.body.result.structuredContent.post.status, 'scheduled');
@@ -121,6 +121,7 @@ try {
   assert.equal(saved.ideas[0].title, 'Keep me', 'other collections must be preserved');
   assert.deepEqual(saved.__syncDeleted.posts, ['deleted-id'], 'sync tombstones must be preserved');
   assert.equal(saved.posts.length, 1);
+  assert.deepEqual(saved.posts[0].mediaUrls, ['https://cdn.example.test/art.png']);
 
   assert.equal(await revokeMcpToken(db, 42, created.id), true);
   const unauthorized = await call({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
