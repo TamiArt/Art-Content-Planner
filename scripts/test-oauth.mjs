@@ -145,7 +145,9 @@ try {
 
   const authPage = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${authParams}`), env);
   assert.equal(authPage.status, 200);
-  assert.match(await authPage.text(), /Подключение Art Content Planner/);
+  const authorizationHtml = await authPage.text();
+  assert.match(authorizationHtml, /Подключение Art Content Planner/);
+  assert.match(authorizationHtml, /ChatGPT test/, 'the consent screen must identify the OAuth client requesting access');
 
   authParams.set('email', email);
   authParams.set('password', password);
