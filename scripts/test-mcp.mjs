@@ -160,8 +160,13 @@ try {
   assert.equal(JSON.parse(db.snapshot.payload).posts[0].mediaUrls.length, 2, 'one uploaded image is appended alongside the existing external image');
   const spoofedImage = await call({ jsonrpc: '2.0', id: 55, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/svg+xml', image_base64: tinyPng } } });
   assert.equal(spoofedImage.body.result.isError, true, 'SVG and unsupported MIME types must be rejected');
-  const privateImageUrl = await call({ jsonrpc: '2.0', id: 56, method: 'tools/call', params: { name: 'create_post', arguments: { topic: 'Private URL test', media_urls: ['https://127.0.0.1/image.png'] } } });
-  assert.equal(privateImageUrl.body.result.isError, true, 'private and loopback image URLs must be rejected');
+  for (const [index, address] of ['127.0.0.1', '169.254.1.1', '100.64.0.1', '8.8.8.8', '2130706433'].entries()) {
+    const unsafeImageUrl = await call({
+      jsonrpc: '2.0', id: 56 + index, method: 'tools/call',
+      params: { name: 'create_post', arguments: { topic: `IP literal URL test ${address}`, media_urls: [`https://${address}/image.png`] } },
+    });
+    assert.equal(unsafeImageUrl.body.result.isError, true, `IPv4 literal image URL must be rejected: ${address}`);
+  }
 
 
   const secondToken = await createMcpToken(db, 84, 'second-account');
