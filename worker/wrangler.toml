@@ -1,5 +1,6 @@
 name = "art-content-planner-api"
 main = "index.ts"
+migrations_dir = "migrations"
 compatibility_date = "2026-08-18"
 
 [vars]
