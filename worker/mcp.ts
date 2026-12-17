@@ -270,7 +270,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       if (key === 'date' && !isDate(value)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
       if (key === 'time' && !isTime(value)) throw new Error('time must use HH:mm.');
       if (key === 'topic' && (typeof value !== 'string' || !value.trim() || value.length > 300)) throw new Error('topic must be a non-empty string of at most 300 characters.');
-      if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > 20000)) throw new Error(\`\${key} must be text within the allowed length.\`);
+      if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > 20000)) throw new Error(`${key} must be text within the allowed length.`);
       if (key === 'hashtags' && (!Array.isArray(value) || value.length > 5 || value.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
       if (key === 'status' && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'].includes(String(value))) throw new Error('Unsupported post status.');
       if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
