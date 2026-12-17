@@ -32,7 +32,7 @@ class MemoryStatement {
       return { meta: { changes: 1 } };
     }
     if (q.startsWith('UPDATE mcp_tokens SET last_used_at')) {
-      const row = this.database.tokens.get(this.values[1]);
+      const row = this.database.tokens.get(this.values[4]);
       if (row) row.last_used_at = this.values[0];
       return { meta: { changes: row ? 1 : 0 } };
     }
