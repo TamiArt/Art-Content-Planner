@@ -297,10 +297,18 @@ export async function handleOAuthRequest(request: Request, env: OAuthEnv): Promi
     if (!client) return json({ error: 'invalid_client' }, 401);
     const tokenValue = params.get('token') ?? '';
     const hash = await sha256(tokenValue);
-    await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE token_hash = ? AND client_id = ?')
-      .bind(new Date().toISOString(), hash, client.client_id).run();
-    await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND client_id = ?')
-      .bind(new Date().toISOString(), hash, client.client_id).run();
+    const access = await env.DB.prepare('SELECT family_id FROM oauth_access_tokens WHERE token_hash = ? AND client_id = ?')
+      .bind(hash, client.client_id).first<{ family_id: string }>();
+    if (access) {
+      const revokedAt = new Date().toISOString();
+      await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+        .bind(revokedAt, access.family_id).run();
+      await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+        .bind(revokedAt, access.family_id).run();
+    } else {
+      await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND client_id = ? AND revoked_at IS NULL')
+        .bind(new Date().toISOString(), hash, client.client_id).run();
+    }
     return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
   }
   return null;
