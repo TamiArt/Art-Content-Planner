@@ -320,8 +320,15 @@ export async function handleOAuthRequest(request: Request, env: OAuthEnv): Promi
       await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
         .bind(revokedAt, access.family_id).run();
     } else {
-      await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND client_id = ? AND revoked_at IS NULL')
-        .bind(new Date().toISOString(), hash, client.client_id).run();
+      const refresh = await env.DB.prepare('SELECT family_id FROM oauth_refresh_tokens WHERE token_hash = ? AND client_id = ?')
+        .bind(hash, client.client_id).first<{ family_id: string }>();
+      if (refresh) {
+        const revokedAt = new Date().toISOString();
+        await env.DB.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+          .bind(revokedAt, refresh.family_id).run();
+        await env.DB.prepare('UPDATE oauth_access_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+          .bind(revokedAt, refresh.family_id).run();
+      }
     }
     return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
   }
