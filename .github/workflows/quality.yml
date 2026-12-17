@@ -67,9 +67,19 @@ jobs:
       - name: Build Cloudflare Worker bundle
         run: npm run build:worker
 
+      - name: Verify Cloudflare deployment credential
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing repository Actions secret CLOUDFLARE_API_TOKEN. Add it in Settings > Secrets and variables > Actions. Do not paste the token into the repository or chat."
+            exit 1
+          fi
+
       - name: Deploy verified Worker configuration
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: '1055f3d6bec0a23df877a926d829209e'
+          wranglerVersion: '4.175.0'
           command: deploy --config worker/wrangler.toml
