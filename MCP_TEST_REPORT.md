@@ -1,9 +1,9 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest implementation commit:** d799accb5d72fd9893d27e37556e0238bc361936  
-**Last completed GitHub Actions run:** PASS — [run #199](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50119116536), on the immediately preceding implementation commit.  
-**Latest security regression changes:** CI pending for commit d799accb5d72fd9893d27e37556e0238bc361936.  
+**Latest implementation commit at report update:** f214d8eb49f6e9da1010e86f4333872e954f0cfb  
+**Last completed GitHub Actions run:** PASS — [run #205](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50122463677), including the new Cloudflare Worker bundle build.  
+**Current HEAD artifact pipeline:** [run #207](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50122609104) is running the same checks and uploads the built Worker bundle as a short-lived CI artifact.  
 **Runtime:** Node.js 22
 
 ## Implemented
@@ -44,6 +44,7 @@ GitHub Actions run #147 passed all quality steps on the Stage 3 branch:
 3. Data compatibility and sync-conflict regression tests
 4. MCP regression suite
 5. Vite production build
+6. Cloudflare Worker bundle build with esbuild (`npm run build:worker`); the quality workflow also uploads the bundle artifact for the deployment handoff.
 
 The MCP regression suite covers protocol initialization, discovery of all eleven tools, JSON-RPC tool calls, create/update post, create idea, account isolation, image signature/MIME validation, attachment and duplicate prevention, loopback/private/public IPv4 literal URL rejection (including non-dotted numeric host notation), idempotent retries, idempotency-key payload mismatch, origin policy, malformed JSON, protocol headers, unsupported methods, input validation, revision conflicts, rate limiting, snapshot preservation and token revocation.
 
