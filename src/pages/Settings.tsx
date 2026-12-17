@@ -1,9 +1,32 @@
 import React, { useRef, useState } from 'react';
 import { useAppContext } from '../context/AppContext';
-import { Download, Upload, RefreshCw, Cloud } from 'lucide-react';
+import { countImportConflicts } from '../utils/mergeAppData';
+import type { AppData } from '../types';
+import { Download, Upload, RefreshCw, Cloud, FileCheck2, X } from 'lucide-react';
+
+interface ImportPreview {
+  data: AppData;
+  fileName: string;
+  fileSize: number;
+}
+
+const formatFileSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+};
 
 const Settings: React.FC = () => {
-  const { data, user, syncStatus, exportData, importData, resetData } = useAppContext();
+  const {
+    data,
+    user,
+    syncStatus,
+    exportData,
+    previewImport,
+    replaceData,
+    mergeData,
+    resetData,
+  } = useAppContext();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importError, setImportError] = useState('');
@@ -121,7 +144,7 @@ const Settings: React.FC = () => {
           Личный контент-оператор для художника. Генерирует контент-план, создает промпты для ИИ и помогает вести
           аналитику публикаций.
         </p>
-        <p>Приложение не использует платные API: вход и синхронизация работают через встроенный сервер и SQLite.</p>
+        <p>Приложение не использует платные API: вход и синхронизация работают через Cloudflare Worker и D1.</p>
       </section>
 
       {importPreview && (
