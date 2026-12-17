@@ -105,6 +105,21 @@ const toolDefinitions = [
   { name: 'list_services', description: 'List artist services configured in the planner.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   { name: 'list_campaigns', description: 'List content campaigns; optionally filter by status.', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['draft', 'active', 'completed'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   {
+    name: 'get_profile',
+    description: 'Return the stable identity of the Art Content Planner account authenticated for this MCP connection.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, description: 'Stable opaque account identifier, unchanged across token refresh and reconnection.' },
+        email: { type: 'string', description: 'Email address associated with the connected planner account.' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    _meta: { 'openai/profile': true },
+  },
+  {
     name: 'get_planner_overview',
     description: 'Get counts of posts, ideas, paintings, services and campaigns in the connected Art Content Planner account.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -345,6 +360,14 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     const saved = await saveSnapshot(db, userId, row, data);
     return { uploaded: true, duplicate: false, target_type: targetType, target_id: targetId, mime_type: args.mime_type, size_bytes: atob(String(args.image_base64)).length, ...saved };
   }
+  if (name === 'get_profile') {
+    const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first<{ email: string }>();
+    return {
+      id: `acp_profile_${await sha256(String(userId))}`,
+      ...(user?.email ? { email: user.email } : {}),
+    };
+  }
+
   if (name === 'get_planner_overview') {
     const { data } = await readSnapshot(db, userId);
     const count = (key: string) => Array.isArray(data[key]) ? (data[key] as unknown[]).length : 0;
