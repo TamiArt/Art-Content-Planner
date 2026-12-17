@@ -115,7 +115,7 @@ try {
   assert.equal(initialized.body.result.serverInfo.name, 'art-content-planner');
 
   const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
 
   const createdPost = await call({
     jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -131,6 +131,26 @@ try {
   const createdIdea = await call({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'create_idea', arguments: { title: 'MCP test idea', description: 'Test idea description' } } });
   assert.equal(createdIdea.body.result.structuredContent.idea.title, 'MCP test idea');
   assert.equal(db.snapshot.revision, 7, 'creating an idea must use the same canonical snapshot');
+
+  const idempotentArgs = { title: 'Idempotent idea', description: 'Same logical request', idempotency_key: 'idea-create-0001' };
+  const firstIdempotent = await call({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'create_idea', arguments: idempotentArgs } });
+  const revisionAfterFirst = db.snapshot.revision;
+  const retryIdempotent = await call({ jsonrpc: '2.0', id: 51, method: 'tools/call', params: { name: 'create_idea', arguments: idempotentArgs } });
+  assert.equal(retryIdempotent.body.result.structuredContent.idea.id, firstIdempotent.body.result.structuredContent.idea.id, 'a retry must return the original created record');
+  assert.equal(db.snapshot.revision, revisionAfterFirst, 'an idempotent retry must not write another snapshot revision');
+  const reusedKey = await call({ jsonrpc: '2.0', id: 52, method: 'tools/call', params: { name: 'create_idea', arguments: { ...idempotentArgs, title: 'Different payload' } } });
+  assert.equal(reusedKey.body.result.isError, true, 'reusing a key with different arguments must fail');
+
+  const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p6sAAAAASUVORK5CYII=';
+  const imageUpload = await call({ jsonrpc: '2.0', id: 53, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });
+  assert.equal(imageUpload.body.result.structuredContent.uploaded, true, 'a valid raster image should attach to an owned post');
+  const imageRetry = await call({ jsonrpc: '2.0', id: 54, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });
+  assert.equal(imageRetry.body.result.structuredContent.duplicate, true, 'uploading the same image twice must not create duplicate attachments');
+  assert.equal(JSON.parse(db.snapshot.payload).posts[0].mediaUrls.length, 1);
+  const spoofedImage = await call({ jsonrpc: '2.0', id: 55, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/svg+xml', image_base64: tinyPng } } });
+  assert.equal(spoofedImage.body.result.isError, true, 'SVG and unsupported MIME types must be rejected');
+  const privateImageUrl = await call({ jsonrpc: '2.0', id: 56, method: 'tools/call', params: { name: 'create_post', arguments: { topic: 'Private URL test', media_urls: ['https://127.0.0.1/image.png'] } } });
+  assert.equal(privateImageUrl.body.result.isError, true, 'private and loopback image URLs must be rejected');
 
 
   const secondToken = await createMcpToken(db, 84, 'second-account');
