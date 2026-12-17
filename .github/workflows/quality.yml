@@ -42,3 +42,34 @@ jobs:
           path: worker/dist/index.js
           if-no-files-found: error
           retention-days: 7
+
+  deploy-worker:
+    name: Deploy production Worker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/mcp-capabilities-image-idempotency'
+    needs: quality
+    runs-on: ubuntu-latest
+    concurrency:
+      group: art-content-planner-production-worker
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Cloudflare Worker bundle
+        run: npm run build:worker
+
+      - name: Deploy verified Worker configuration
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: '1055f3d6bec0a23df877a926d829209e'
+          command: deploy --config worker/wrangler.toml
