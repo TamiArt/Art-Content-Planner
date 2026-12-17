@@ -14,7 +14,7 @@
 
 | Tool | Operation |
 |---|---|
-| `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
+| `get_profile` | Stable identity of the connected account for multi-account recognition in ChatGPT |\n| `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
 | `list_posts` | Read posts; filter by status, platform and date range |
 | `create_post` | Create a draft or calendar entry; attach up to three validated HTTPS image references or uploaded raster images |
 | `update_post` | Update supported fields and image references on an existing post |
