@@ -24,6 +24,8 @@ class OAuthDbStatement {
   async first() {
     const q = this.query;
     if (q.includes('FROM oauth_clients WHERE client_id')) return this.db.clients.get(this.values[0]) ?? null;
+    if (q.includes('COUNT(*) AS count FROM oauth_clients')) return { count: [...this.db.clients.values()].filter((row) => row.registration_source_hash === this.values[0] && row.created_at > this.values[1]).length };
+    if (q.includes('FROM oauth_login_attempts WHERE identifier_hash')) return this.db.attempts.get(this.values[0]) ?? null;
     if (q.includes('FROM users WHERE email')) return this.values[0] === email ? { id: 17, password_hash: passwordHash } : null;
     if (q.includes('FROM oauth_authorization_codes WHERE code_hash')) {
       const row = this.db.codes.get(this.values[0]);
@@ -36,8 +38,8 @@ class OAuthDbStatement {
   async run() {
     const q = this.query;
     if (q.startsWith('INSERT INTO oauth_clients')) {
-      const [client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at] = this.values;
-      this.db.clients.set(client_id, { client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at });
+      const [client_id, client_name, registration_source_hash, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at] = this.values;
+      this.db.clients.set(client_id, { client_id, client_name, registration_source_hash, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at });
       return { meta: { changes: 1 } };
     }
     if (q.startsWith('INSERT INTO oauth_authorization_codes')) {
@@ -52,8 +54,8 @@ class OAuthDbStatement {
       return { meta: { changes: 1 } };
     }
     if (q.startsWith('INSERT INTO oauth_access_tokens')) {
-      const [token_hash, user_id, client_id, resource, scope, expires_at, created_at] = this.values;
-      this.db.access.set(token_hash, { token_hash, user_id, client_id, resource, scope, expires_at, created_at, revoked_at: null });
+      const [token_hash, user_id, client_id, resource, scope, expires_at, created_at, family_id] = this.values;
+      this.db.access.set(token_hash, { token_hash, user_id, client_id, resource, scope, expires_at, created_at, family_id, revoked_at: null });
       return { meta: { changes: 1 } };
     }
     if (q.startsWith('INSERT INTO oauth_refresh_tokens')) {
@@ -68,9 +70,10 @@ class OAuthDbStatement {
       return { meta: { changes: 1 } };
     }
     if (q.startsWith('UPDATE oauth_access_tokens SET revoked_at')) {
-      for (const row of this.db.access.values()) if (row.client_id === this.values[1] && row.user_id === this.values[2] && !row.revoked_at) row.revoked_at = this.values[0];
+      for (const row of this.db.access.values()) if (row.family_id === this.values[1] && !row.revoked_at) row.revoked_at = this.values[0];
       return { meta: { changes: 1 } };
     }
+    if (q.startsWith('DELETE FROM oauth_login_attempts')) { this.db.attempts.delete(this.values[0]); return { meta: { changes: 1 } }; }
     if (q.startsWith('UPDATE oauth_refresh_tokens SET revoked_at')) {
       for (const row of this.db.refresh.values()) if (row.family_id === this.values[1] && !row.revoked_at) row.revoked_at = this.values[0];
       return { meta: { changes: 1 } };
@@ -83,6 +86,7 @@ class OAuthDb {
   codes = new Map();
   access = new Map();
   refresh = new Map();
+  attempts = new Map();
   prepare(query) { return new OAuthDbStatement(this, query); }
 }
 
