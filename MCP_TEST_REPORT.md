@@ -1,8 +1,8 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest verified implementation commit:** 2d52a33e6c990f5b0adf68c3f635aa893e906286  
-**GitHub Actions:** PASS — [run #147](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50114129790)  
+**Latest verified implementation commit:** 1c6e0b6672f7363283777ed6a01d9dbe10a6247e  
+**GitHub Actions:** PASS — [run #158](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50114503317)  
 **Runtime:** Node.js 22
 
 ## Implemented
