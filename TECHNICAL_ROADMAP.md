@@ -11,7 +11,9 @@
 - MCP backend, Bearer-токены, базовые tools и экран управления подключениями добавлены в ветку; миграция и production deploy ещё не выполнены. Поддержаны публичные HTTPS image URLs, но не бинарная загрузка из чата.
 - Gemini CLI и Claude Code имеют документированные команды подключения. ChatGPT Free не поддерживает добавление собственного удалённого MCP-сервера.
 - Текущий backend: Cloudflare Worker + D1; аккаунтная авторизация — HttpOnly session cookie; данные приложения хранятся одним snapshot в D1.
-- Доступный GitHub-инструмент не даёт локальный runtime: тесты и production build не запускались.
+- GitHub Actions: `npm test` и `npm run build` прошли успешно на текущем source snapshot (HEAD `3fe48a36144b3f2e005732821e2166143b427006`).
+- Vercel Preview deployment для ветки завершился успешно. Это preview, не production.
+- Cloudflare Worker не развёрнут; D1 migration `0002_mcp_tokens.sql` ещё не применена.
 
 ## Цель
 
@@ -114,6 +116,7 @@
 - 2026-12-17 — roadmap создан; до создания файл отсутствовал.
 - 2026-12-17 — проверены Worker, D1 schema, Settings и snapshot-модель.
 - 2026-12-17 — добавлены `worker/mcp.ts`, D1 migration `0002_mcp_tokens.sql`, token-management API, Settings UI и tools для чтения/создания/обновления постов и идей. Добавлен `scripts/test-mcp.mjs` в `npm test`.
-- 2026-12-17 — добавлен `MCP_CONNECTOR.md` с настройкой Gemini CLI и Claude Code. MCP regression tests и общий CI выполняются; production migration/deploy и реальное подключение клиентов пока не подтверждены.
+- 2026-12-17 — добавлен `MCP_CONNECTOR.md` с настройкой Gemini CLI и Claude Code. MCP regression tests, `npm test` и `npm run build` прошли успешно в GitHub Actions. Vercel Preview deployment успешен. Production migration/deploy и реальное подключение клиентов пока не подтверждены.
 - 2026-12-17 — выяснено по актуальной справке OpenAI: custom MCP connection доступен Business и Enterprise/Edu, но не Free. OAuth остаётся отдельной задачей; на Free аккаунте пользователя прямое подключение ChatGPT недоступно.
 
+- 2026-12-17 — CI прошёл на HEAD `3fe48a36144b3f2e005732821e2166143b427006`: тесты данных, sync, MCP auth/tools/rate-limit/media URL и frontend build успешны. Vercel Preview deployment завершён. Worker production deploy и D1 migration не выполнялись.
