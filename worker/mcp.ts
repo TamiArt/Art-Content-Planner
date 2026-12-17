@@ -98,6 +98,7 @@ export async function revokeMcpToken(db: McpDatabase, userId: number, id: string
 }
 
 const toolDefinitions = [
+  { name: 'upload_image', description: 'Upload a small raster image directly to a post or idea. Accepts base64 PNG, JPEG, WebP or GIF; SVG and files over 180 KiB are rejected. Image bytes are stored in the account snapshot as a data URL.', inputSchema: { type: 'object', required: ['target_type', 'target_id', 'mime_type', 'image_base64'], properties: { target_type: { type: 'string', enum: ['post', 'idea'] }, target_id: { type: 'string', minLength: 1, maxLength: 128 }, mime_type: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }, image_base64: { type: 'string', minLength: 16, maxLength: 245760 } }, additionalProperties: false } },
   { name: 'list_paintings', description: 'List paintings from the connected account portfolio.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   { name: 'list_services', description: 'List artist services configured in the planner.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   { name: 'list_campaigns', description: 'List content campaigns; optionally filter by status.', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['draft', 'active', 'completed'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
@@ -216,8 +217,33 @@ const isSafeImageUrl = (value: unknown): value is string => {
   } catch { return false; }
 };
 
+const isSafeImageReference = (value: unknown): value is string =>
+  isSafeImageUrl(value) || (typeof value === 'string' &&
+    /^data:image\\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value) &&
+    value.length <= 245760);
+
 const isSafeImageList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.length <= 3 && value.every(isSafeImageUrl);
+  Array.isArray(value) && value.length <= 3 && value.every(isSafeImageReference);
+
+const decodeUploadedImage = (mimeType: unknown, encoded: unknown): string => {
+  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  if (typeof mimeType !== 'string' || !allowed.includes(mimeType)) throw new Error('Only PNG, JPEG, WebP and GIF images are accepted.');
+  if (typeof encoded !== 'string' || encoded.length < 16 || encoded.length > 245760 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+    throw new Error('image_base64 must be valid base64 and the image must not exceed 180 KiB.');
+  }
+  let binary: string;
+  try { binary = atob(encoded); } catch { throw new Error('Invalid base64 image data.'); }
+  if (binary.length === 0 || binary.length > 180 * 1024) throw new Error('Image must not exceed 180 KiB.');
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const starts = (...signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
+  const detected =
+    starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ? 'image/png' :
+    starts(0xff, 0xd8, 0xff) ? 'image/jpeg' :
+    starts(0x47, 0x49, 0x46, 0x38, 0x37, 0x61) || starts(0x47, 0x49, 0x46, 0x38, 0x39, 0x61) ? 'image/gif' :
+    starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 ? 'image/webp' : null;
+  if (detected !== mimeType) throw new Error('Image content does not match the declared MIME type.');
+  return `data:${mimeType};base64,${encoded}`;
+};
 
 const validateIdempotencyKey = (value: unknown): string | null => {
   if (value === undefined) return null;
@@ -286,6 +312,24 @@ const saveSnapshot = async (db: McpDatabase, userId: number, row: SnapshotRow, d
 };
 
 const runTool = async (db: McpDatabase, userId: number, name: string, args: Record<string, unknown>) => {
+  if (name === 'upload_image') {
+    const targetType = args.target_type;
+    const targetId = typeof args.target_id === 'string' ? args.target_id : '';
+    if (!['post', 'idea'].includes(String(targetType)) || !targetId || targetId.length > 128) throw new Error('A valid target_type and target_id are required.');
+    const dataUrl = decodeUploadedImage(args.mime_type, args.image_base64);
+    const { row, data } = await readSnapshot(db, userId);
+    const collection = targetType === 'post' ? 'posts' : 'ideas';
+    const records = data[collection] as Record<string, unknown>[];
+    const target = records.find((record) => record.id === targetId);
+    if (!target) throw new Error(`Target ${String(targetType)} not found in this account.`);
+    const field = targetType === 'post' ? 'mediaUrls' : 'images';
+    const current = Array.isArray(target[field]) ? target[field] as string[] : [];
+    if (current.includes(dataUrl)) return { uploaded: false, duplicate: true, target_type: targetType, target_id: targetId };
+    if (current.length >= 3) throw new Error('A record can contain at most three images.');
+    target[field] = [...current, dataUrl];
+    const saved = await saveSnapshot(db, userId, row, data);
+    return { uploaded: true, duplicate: false, target_type: targetType, target_id: targetId, mime_type: args.mime_type, size_bytes: atob(String(args.image_base64)).length, ...saved };
+  }
   if (name === 'get_planner_overview') {
     const { data } = await readSnapshot(db, userId);
     const count = (key: string) => Array.isArray(data[key]) ? (data[key] as unknown[]).length : 0;
