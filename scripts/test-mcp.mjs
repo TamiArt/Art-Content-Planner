@@ -196,11 +196,12 @@ try {
   assert.equal(unsafeMedia.body.result.isError, true, 'non-HTTPS media URLs must be rejected');
   assert.equal(JSON.parse(db.snapshot.payload).posts.length, 1, 'rejected tool inputs must not mutate the account snapshot');
 
+  const revisionBeforeRace = db.snapshot.revision;
   db.forceRevisionChangeForUser = 42;
   const raced = await call({ jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'must not overwrite concurrent edit' } } } });
   assert.equal(raced.body.result.isError, true, 'a stale revision must be reported as a tool error');
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
-  assert.equal(db.snapshot.revision, 8, 'the concurrent revision must remain intact');
+  assert.equal(db.snapshot.revision, revisionBeforeRace + 1, 'the concurrent revision must remain intact');
 
   for (let index = 0; index < 44; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
