@@ -14,7 +14,8 @@
 
 | Tool | Operation |
 |---|---|
-| `get_profile` | Stable identity of the connected account for multi-account recognition in ChatGPT |\n| `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
+| `get_profile` | Stable identity of the connected account for multi-account recognition in ChatGPT |
+| `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
 | `list_posts` | Read posts; filter by status, platform and date range |
 | `create_post` | Create a draft or calendar entry; attach up to three validated HTTPS image references or uploaded raster images |
 | `update_post` | Update supported fields and image references on an existing post |
@@ -126,7 +127,7 @@ npx wrangler d1 migrations apply art-content-planner-db --remote --config worker
 npx wrangler deploy --config worker/wrangler.toml
 ```
 
-Apply the migration before deploying code that queries `mcp_tokens`. These commands require the repository owner's authenticated Cloudflare Wrangler session. No deployment was performed by the code changes in this branch.
+Apply all pending migrations, including `0002_mcp_tokens.sql` and `0003_mcp_oauth.sql`, before deploying code that queries those tables. Before every database operation, re-verify that Worker `art-content-planner-api` binding `DB` points to D1 `art-content-planner-db` with ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. These commands require the repository owner's authenticated Cloudflare Wrangler session. No migration or deployment was performed by the code changes in this branch.
 
 ## Current limitations
 
