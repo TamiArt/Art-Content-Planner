@@ -65,3 +65,26 @@ The MCP regression suite covers protocol initialization, discovery of all ten to
 
 **Stage 3 code implementation and CI: PASS.**  
 **Production release: NOT YET VERIFIED** until the Worker is deployed intentionally and live tests are completed.
+
+## Stage 4 — ChatGPT OAuth authorization (in progress)
+
+### Implemented in the branch
+
+- Added `worker/oauth.ts` with OAuth authorization-server metadata, MCP protected-resource metadata, dynamic client registration for public clients, authorization-code flow with PKCE S256, explicit account login/consent, token exchange, refresh-token rotation, token revocation, and RFC 9207 issuer identification.
+- Added migration `0003_mcp_oauth.sql` for registered clients, one-time authorization codes, hashed access tokens, hashed refresh tokens, and token-family metadata. The migration is a code artifact only; it has **not** been applied to any D1 database.
+- Added resource/audience binding to the exact `/mcp` endpoint, expiry checks, scope separation (`planner:read` / `planner:write`), and a 60-request/minute access-token limit.
+- Kept legacy `acp_mcp_` Bearer credentials working for existing clients.
+- MCP tools now advertise OAuth security schemes; unauthenticated requests receive a protected-resource metadata challenge.
+- Added `scripts/test-oauth.mjs` covering metadata discovery, DCR, PKCE, account login/consent, token exchange, resource binding, refresh rotation and refresh-token replay detection.
+- Updated `MCP_CONNECTOR.md` with the URL + OAuth setup and the fact that Tunnel is not needed for the public Worker URL.
+
+### Security and release checks still pending
+
+- The first CI run for the initial OAuth implementation failed at TypeScript typecheck due to a Web Crypto salt type mismatch. The type was corrected in a follow-up commit; the next CI result must be checked before claiming a pass.
+- Review OAuth login brute-force protections and add/verify rate limiting before production.
+- Review OAuth DCR client registration quotas and cleanup/retention for expired codes/tokens.
+- Apply migration `0003_mcp_oauth.sql` only after re-verifying the exact ART CONTENT PLANNER Worker binding and D1 database ID. No database operation has been performed in this stage.
+- Deploy only after CI and security review; no Worker deployment or production MCP test has been performed.
+- Complete a real OAuth connection in an eligible ChatGPT workspace and verify account isolation with a dedicated test account.
+
+**Stage 4 status: IMPLEMENTATION IN PROGRESS — NOT RELEASE-READY.**
