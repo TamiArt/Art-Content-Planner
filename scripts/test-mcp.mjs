@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -83,6 +83,11 @@ class MemoryDatabase {
 }
 
 try {
+  const migration = await readFile(new URL('../worker/migrations/0002_mcp_tokens.sql', import.meta.url), 'utf8');
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS mcp_tokens/i, 'MCP migration must be safe to re-apply');
+  assert.match(migration, /token_hash TEXT NOT NULL UNIQUE/i, 'token hashes must be unique');
+  assert.match(migration, /FOREIGN KEY \(user_id\) REFERENCES users\(id\) ON DELETE CASCADE/i, 'tokens must be scoped to existing users');
+  assert.match(migration, /idx_mcp_tokens_user_id/i, 'user token lookup must be indexed');
   await build({ entryPoints: ['worker/index.ts'], bundle: true, format: 'esm', platform: 'browser', write: false });
   const result = await build({ entryPoints: ['worker/mcp.ts'], bundle: true, format: 'esm', platform: 'node', write: false });
   const outputPath = join(temporaryDirectory, 'mcp.mjs');
@@ -152,6 +157,7 @@ try {
   assert.equal(saved.posts.length, 1);
   assert.deepEqual(saved.posts[0].mediaUrls, ['https://cdn.example.test/art.png']);
 
+  assert.equal(await revokeMcpToken(db, 84, created.id), false, 'one account must not revoke another account token');
   assert.equal(await revokeMcpToken(db, 42, created.id), true);
   const unauthorized = await call({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.equal(unauthorized.response.status, 401);
