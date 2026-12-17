@@ -91,17 +91,16 @@ const McpConnections: React.FC = () => {
           </button>
           <p>Endpoint: <code>{MCP_ENDPOINT}</code></p>
           <p>Gemini CLI:</p>
-          <pre><code>{`gemini mcp add --transport http art-content-planner ${MCP_ENDPOINT} --header "Authorization: Bearer ${newToken}"`}</code></pre>
+          <pre><code>{`gemini mcp add --transport http --header "Authorization: Bearer ${newToken}"`}</code></pre>
           <p>Claude Code:</p>
-          <pre><code>{`claude mcp add --transport http art-content-planner ${MCP_ENDPOINT} --header "Authorization: Bearer ${newToken}"`}</code></pre>
+          <pre><code>{`claude mcp add --transport http --header "Authorization: Bearer ${newToken}"`}</code></pre>
         </div>
       )}
 
       <div className="import-warning">
-        <strong>Manus — удалённый MCP</strong>
-        <p>В Manus откройте Connectors → Create → Add MCP by URL и укажите адрес:</p>
-        <code>{MCP_ENDPOINT}</code>
-        <p>Для доступа нужен HTTP-заголовок <code>Authorization: Bearer &lt;ваш отдельный токен&gt;</code>. Возможность задать произвольный заголовок в текущей форме Manus ещё проверяется; до проверки не считайте подключение завершённым. Не помещайте токен в URL или prompt.</p>
+        <strong>Manus — требуется подтверждение авторизации</strong>
+        <p>Manus документирует добавление custom MCP по URL или импорт JSON, но публичная инструкция не подтверждает настройку HTTP-заголовка Authorization для такого подключения. Этот сервер требует Bearer-токен.</p>
+        <p>Не вставляйте токен в URL, prompt или поле API key без подтверждения, что оно передаёт именно HTTP-заголовок Authorization. До проверки безопасного способа авторизации Manus не считается подключённым.</p>
       </div>
       {error && <p className="settings-message settings-message-error" role="alert">{error}</p>}
       <h3>Подключения</h3>
@@ -116,7 +115,7 @@ const McpConnections: React.FC = () => {
           ))}
         </ul>
       )}
-      <p><small>Manus поддерживает custom remote MCP URL; настройка Bearer-заголовка требует проверки. ChatGPT custom MCP подключение доступно не на всех тарифах. На бесплатном аккаунте оно может быть недоступно. Публикация в Instagram напрямую пока не поддерживается.</small></p>
+      <p><small>Manus поддерживает custom remote MCP URL; настройка Bearer-заголовка требует проверки. Пользовательские MCP-серверы ChatGPT сейчас доступны для Business и Enterprise/Edu; тариф Free не поддерживается. OAuth для этого сервера пока не реализован. Публикация в Instagram напрямую пока не поддерживается.</small></p>
     </section>
   );
 };
