@@ -1,9 +1,8 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest implementation commit at report update:** f214d8eb49f6e9da1010e86f4333872e954f0cfb  
-**Last completed GitHub Actions run:** PASS — [run #205](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50122463677), including the new Cloudflare Worker bundle build.  
-**Current HEAD artifact pipeline:** [run #207](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50122609104) is running the same checks and uploads the built Worker bundle as a short-lived CI artifact.  
+**Latest completed implementation/CI commit:** b6f3d20dcf46eebb4e03c5ddbc41091719088e17  
+**GitHub Actions:** PASS — [run #209](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50123035655), including typecheck, regression tests, Vite build, minified Cloudflare Worker bundle build and artifact upload.  
 **Runtime:** Node.js 22
 
 ## Implemented
@@ -52,8 +51,8 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 
 - No D1 schema change was introduced by Stage 3; no migration was applied during that stage.
 - A later read-only live verification on 2026-12-17 confirmed the target Worker binding `DB` points to `art-content-planner-db` with database ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983` in account `1055f3d6bec0a23df877a926d829209e`.
-- The verified D1 migration ledger contains `0001_initial.sql` and `0002_mcp_tokens.sql`; `0003_mcp_oauth.sql` is still pending.
-- The deployed Worker version is older than the current branch. No migration or deployment has been performed.
+- The verified D1 migration ledger now contains `0001_initial.sql`, `0002_mcp_tokens.sql`, and `0003_mcp_oauth.sql`; migration `0003_mcp_oauth.sql` was applied on 2026-12-17 at 18:11:32 UTC.
+- The deployed Worker version is older than the current branch. The migration is complete; Worker deployment and live endpoint/client tests remain pending.
 - Before any future deployment or database operation, re-verify the Cloudflare account, Worker binding and exact D1 ID against the live account.
 
 ## Remaining release checks
@@ -90,5 +89,5 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - Deploy only after CI and security review; no Worker deployment or production MCP test has been performed.
 - Complete a real OAuth connection in an eligible ChatGPT workspace and verify account isolation with a dedicated test account.
 
-**Stage 4 code implementation: PASS on the last completed CI run #199 before the latest IPv4-literal URL hardening.** The newest security regression commit is awaiting CI.  
-**Production release: NOT YET VERIFIED** — the migration has not been applied, the Worker has not been deployed from this branch, and a real ChatGPT OAuth connection has not been tested.
+**Stage 4 code, security regression tests, and Worker bundle build: PASS — GitHub Actions run #209.**  
+**Production release: PARTIALLY PREPARED** — the D1 migration is applied and the minified Worker bundle artifact is available from CI. The current Worker version has not yet been replaced, and a real ChatGPT OAuth connection has not been tested.
