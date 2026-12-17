@@ -97,7 +97,13 @@ const McpConnections: React.FC = () => {
         </div>
       )}
 
-      <div className="import-warning">\n        <strong>Manus — удалённый MCP</strong>\n        <p>В Manus откройте Connectors → Create → Add MCP by URL и укажите адрес:</p>\n        <code>{MCP_ENDPOINT}</code>\n        <p>Для доступа нужен HTTP-заголовок <code>Authorization: Bearer &lt;ваш отдельный токен&gt;</code>. Возможность задать произвольный заголовок в текущей форме Manus ещё проверяется; до проверки не считайте подключение завершённым. Не помещайте токен в URL или prompt.</p>\n      </div>\n      {error && <p className="settings-message settings-message-error" role="alert">{error}</p>}
+      <div className="import-warning">
+        <strong>Manus — удалённый MCP</strong>
+        <p>В Manus откройте Connectors → Create → Add MCP by URL и укажите адрес:</p>
+        <code>{MCP_ENDPOINT}</code>
+        <p>Для доступа нужен HTTP-заголовок <code>Authorization: Bearer &lt;ваш отдельный токен&gt;</code>. Возможность задать произвольный заголовок в текущей форме Manus ещё проверяется; до проверки не считайте подключение завершённым. Не помещайте токен в URL или prompt.</p>
+      </div>
+      {error && <p className="settings-message settings-message-error" role="alert">{error}</p>}
       <h3>Подключения</h3>
       {tokens.length === 0 ? <p>Пока нет созданных подключений.</p> : (
         <ul>
