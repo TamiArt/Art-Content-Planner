@@ -16,10 +16,14 @@
 |---|---|
 | `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
 | `list_posts` | Read posts; filter by status, platform and date range |
-| `create_post` | Create a draft or calendar entry; optionally attach up to three public HTTPS image URLs |
-| `update_post` | Update supported fields and image URLs on an existing post |
+| `create_post` | Create a draft or calendar entry; attach up to three validated HTTPS image references or uploaded raster images |
+| `update_post` | Update supported fields and image references on an existing post |
 | `list_ideas` | Read the Idea Bank |
 | `create_idea` | Save an idea |
+| `list_paintings` | Read portfolio paintings |
+| `list_services` | Read configured artist services |
+| `list_campaigns` | Read campaigns; optionally filter by status |
+| `upload_image` | Upload and attach a small PNG/JPEG/WebP/GIF image directly to an existing post or idea |
 
 A post created with a date is assigned the `scheduled` status unless another allowed status is supplied. No date creates an unscheduled draft. Calendar entries are the same records as posts; there is no second calendar store.
 
@@ -109,7 +113,7 @@ Apply the migration before deploying code that queries `mcp_tokens`. These comma
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
 - OAuth authorization-server support for ChatGPT is not implemented; current Free plan is not eligible for custom MCP connections according to OpenAI's current plan requirements.
 - Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
-- Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot.
+- Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot. Idempotency keys make retries of create operations safe after uncertain responses.
 - The server does not expose delete tools.
 
 ## Security
