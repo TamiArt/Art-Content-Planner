@@ -385,7 +385,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
     if (idempotencyKey) {
       const previous = await readIdempotency(data, name, idempotencyKey, args);
-      if (previous) return { ...previous, revision: row.revision };
+      if (previous) return { ...(previous as Record<string, unknown>), revision: row.revision };
     }
     const id = crypto.randomUUID();
     const post = {
