@@ -1,3 +1,5 @@
+import { authenticateOAuthAccessToken } from './oauth';
+
 type McpStatement = {
   bind(...values: unknown[]): McpStatement;
   first<T>(): Promise<T | null>;
@@ -496,25 +498,52 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
   }
 
   const authorization = request.headers.get('Authorization') ?? '';
-  const token = /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : '';
-  if (token.length !== 51 || !token.startsWith('acp_mcp_')) return response({ error: 'Unauthorized' }, 401);
-  const tokenHash = await sha256(token);
-  const credential = await env.DB.prepare(
-    'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
-  ).bind(tokenHash).first<{ id: string; user_id: number }>();
-  if (!credential) return response({ error: 'Unauthorized' }, 401);
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const windowStart = new Date(now.getTime() - 60_000).toISOString();
-  const rateUpdate = await env.DB.prepare(`
-    UPDATE mcp_tokens
-    SET last_used_at = ?,
-        rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
-        rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
-    WHERE id = ? AND revoked_at IS NULL
-      AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
-  `).bind(nowIso, windowStart, windowStart, nowIso, credential.id, windowStart).run();
-  if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
+  const token = /^Bearer\\s+/i.test(authorization) ? authorization.replace(/^Bearer\\s+/i, '').trim() : '';
+  const resource = new URL(request.url).origin + '/mcp';
+  const oauthIdentity = token.startsWith('acp_at_') ? await authenticateOAuthAccessToken(env.DB, token, resource) : null;
+  let userId: number;
+  let oauthScopes: string[] | null = null;
+  if (oauthIdentity) {
+    userId = oauthIdentity.userId;
+    oauthScopes = oauthIdentity.scopes;
+    const tokenHash = await sha256(token);
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const windowStart = new Date(now.getTime() - 60_000).toISOString();
+    const rateUpdate = await env.DB.prepare(`
+      UPDATE oauth_access_tokens
+      SET rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
+          rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
+      WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+        AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
+    `).bind(windowStart, windowStart, nowIso, tokenHash, now.getTime(), windowStart).run();
+    if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
+  } else {
+    const resourceMetadata = new URL(request.url).origin + '/.well-known/oauth-protected-resource/mcp';
+    const unauthorized = () => new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadata}"` },
+    });
+    if (token.length !== 51 || !token.startsWith('acp_mcp_')) return unauthorized();
+    const tokenHash = await sha256(token);
+    const credential = await env.DB.prepare(
+      'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
+    ).bind(tokenHash).first<{ id: string; user_id: number }>();
+    if (!credential) return unauthorized();
+    userId = credential.user_id;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const windowStart = new Date(now.getTime() - 60_000).toISOString();
+    const rateUpdate = await env.DB.prepare(`
+      UPDATE mcp_tokens
+      SET last_used_at = ?,
+          rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
+          rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
+      WHERE id = ? AND revoked_at IS NULL
+        AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
+    `).bind(nowIso, windowStart, windowStart, nowIso, credential.id, windowStart).run();
+    if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
+  }
 
   const accept = (request.headers.get('Accept') ?? '').toLowerCase();
   const acceptedTypes = accept.split(',').map((item) => item.split(';')[0].trim());
@@ -569,7 +598,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     }
     if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
     if (message.method === 'tools/list') {
-      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions } });
+      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, securitySchemes: [{ type: 'oauth2', scopes: [['create_post', 'update_post', 'create_idea', 'upload_image'].includes(tool.name) ? 'planner:write' : 'planner:read'] }] })) } });
     }
     if (message.method === 'tools/call') {
       const params = isObject(message.params) ? message.params : {};
@@ -578,7 +607,12 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
       if (!toolDefinitions.some((tool) => tool.name === name)) {
         return response(rpcError(id, -32602, 'Unknown tool.'));
       }
-      const result = await runTool(env.DB, credential.user_id, name, args);
+      const requiredScope = ['create_post', 'update_post', 'create_idea', 'upload_image'].includes(name) ? 'planner:write' : 'planner:read';
+      if (oauthScopes && !oauthScopes.includes(requiredScope)) {
+        const resourceMetadata = new URL(request.url).origin + '/.well-known/oauth-protected-resource/mcp';
+        return response({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: `Missing required scope: ${requiredScope}` }], _meta: { 'mcp/www_authenticate': [`Bearer resource_metadata="${resourceMetadata}", error="insufficient_scope", error_description="Reauthorize with ${requiredScope}"`] } } });
+      }
+      const result = await runTool(env.DB, userId, name, args);
       return response({ jsonrpc: '2.0', id, result: toolResult(result) });
     }
     return response(rpcError(id, -32601, `Method not found: ${message.method}`));
