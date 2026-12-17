@@ -62,27 +62,27 @@
 - [x] Добавлены базовые tools для обзора, чтения постов/идей, создания и обновления публикаций/идей.
 - [x] Запись в существующий snapshot через revision compare-and-swap; сохраняются остальные коллекции и `__syncDeleted`.
 - [x] Базовые MCP regression tests включены в `npm test`.
-- [ ] Провести аудит соответствия текущей реализации актуальной MCP спецификации: initialize/version negotiation, capabilities, tools/list, tools/call, JSON-RPC errors, notifications, HTTP status/headers, session/stateless behavior.
-- [ ] Добавить protocol regression tests на initialize → tools/list → tools/call, invalid requests, unsupported methods, malformed JSON, invalid arguments и revision conflicts.
-- [ ] Проверить размер файлов (лимит менее 1 500 строк) и разделить код по ответственности при необходимости.
+- [x] Провести аудит и привести реализацию к MCP Streamable HTTP: initialize/version negotiation, capabilities, tools/list, tools/call, JSON-RPC errors, notifications, HTTP status/headers, stateless JSON responses.
+- [x] Добавить protocol regression tests на initialize → tools/list → tools/call, invalid requests, unsupported methods, malformed JSON, invalid arguments, protocol-version headers и revision conflicts.
+- [x] Проверить размер MCP-исходников и тестов: каждый файл существенно меньше лимита 1 500 строк.
 - [ ] Добавить обязательный TypeScript typecheck в CI и исправить выявленные ошибки.
-- [ ] Закрыть миграционный путь: проверить D1 mcp_tokens migration, повторное применение/порядок, индексы, rate limiting и безопасное поведение при отсутствии схемы.
-- [ ] Добавить тесты изоляции двух аккаунтов: токен A не может читать или менять snapshot пользователя B; проверить revoke, лимит токенов и rate limit.
-- [ ] Проверить все write tools на сохранение неизвестных/неизменяемых полей snapshot и tombstones; конфликт revision не должен терять или перетирать данные.
-- [ ] Проверить безопасность входных URL изображений, лимиты количества/длины и допустимые схемы.
+- [x] Проверить SQL migration статически: идемпотентные CREATE IF NOT EXISTS, foreign key, индексы и атомарный лимит 10 активных токенов на пользователя; добавлены regression assertions. [ ] Применить и проверить migration на удалённой D1 (это требует доступа к Cloudflare).
+- [x] Добавить тесты изоляции двух аккаунтов: токен второго аккаунта не читает и не меняет записи первого; проверяются token ownership при revoke, rate limiting и D1-level active-token cap.
+- [x] Проверить write tools на сохранение остальных коллекций и tombstones; тестируется revision conflict без перезаписи конкурентного изменения.
+- [x] Проверить безопасность входных URL изображений, HTTPS-only, лимиты количества/длины, даты, времени и числовые лимиты на серверной стороне.
 - **Критерий завершения:** протокольные, auth, account-isolation, concurrency и regression tests проходят; ни одна операция MCP не создаёт вторую базу или копию публикации.
 
 ### Этап 1 — MCP: клиенты и единая авторизация
 **Цель:** подключить заявленные AI-клиенты к одному endpoint, честно фиксируя ограничения каждого.
 
-- [x] Gemini CLI: инструкция Streamable HTTP + Bearer добавлена.
-- [x] Claude Code: инструкция remote HTTP + Bearer добавлена.
+- [x] Gemini CLI: инструкция Streamable HTTP + Bearer добавлена и сверена с официальной документацией.
+- [x] Claude Code: инструкция remote HTTP + Bearer добавлена и синтаксис команды сверён с официальной документацией.
 - [x] Manus: инструкция custom remote MCP URL добавлена; поддержка произвольного Bearer header пока не подтверждена.
 - [ ] Gemini CLI: end-to-end тест подключения, tools discovery, чтение и запись.
 - [ ] Claude Code: end-to-end тест подключения, tools discovery, чтение и запись.
 - [ ] Manus: проверить фактический способ передачи HTTP Authorization header в актуальном интерфейсе/JSON-конфигурации; затем tools discovery, read/write smoke tests. Если произвольный header не поддерживается, исследовать только официальный совместимый auth flow — не обходить безопасность и не передавать секрет в URL/prompt.
-- [ ] ChatGPT: отдельно реализовать OAuth 2.1 / MCP authorization discovery, PKCE и проверку владельца аккаунта; проверить на тарифе, который поддерживает custom MCP. На Free прямое подключение custom remote MCP сейчас недоступно по справке OpenAI.
-- [ ] Обновить Settings и MCP_CONNECTOR.md: точные инструкции для каждого клиента, отдельные токены/учётные данные, статус проверки и ограничения.
+- [ ] ChatGPT: OAuth 2.1 / MCP authorization discovery, PKCE и refresh tokens не реализовывать для текущего Free аккаунта: OpenAI официально указывает Business и Enterprise/Edu как поддерживаемые планы. Вернуться к реализации только при наличии подходящего workspace и разрешений администратора.
+- [x] Обновить Settings и MCP_CONNECTOR.md: инструкции, отдельные токены, статусы проверки и ограничения каждого клиента.
 - [ ] Проверить отзыв токена и поведение уже подключённого клиента после revoke.
 - **Критерий завершения:** каждый клиент помечен одним из статусов verified, protocol-compatible / auth-unverified, unavailable on current plan; для статуса verified подтверждены реальные read/write операции.
 
@@ -158,7 +158,9 @@
 
 ## Текущий этап
 
-**Этап 0 — MCP: аудит и надёжное ядро.** Базовый endpoint, токены и инструменты уже присутствуют в коде, но D1 migration и production deployment не выполнены, а изоляция аккаунтов и протокольные сценарии требуют полного подтверждения. Следующий шаг — завершить аудит протокола, усилить regression tests, добавить typecheck и проверить миграцию/изоляцию до подключения клиентов и запуска production.
+**Этап 0 — MCP: локальное ядро и regression suite укреплены; ожидается подтверждение CI на последнем коммите.** Проверки протокола, изоляции аккаунтов, CAS-конфликтов, сохранения snapshot, валидации аргументов и SQL migration добавлены. Остались typecheck и применение/проверка миграции на удалённой D1; production deployment не выполнен.
+
+**Этап 1 — клиенты: инструкции для Gemini CLI и Claude Code приведены к официальному синтаксису; реальные подключения и read/write smoke tests ещё не подтверждены. Manus требует подтверждения безопасного Bearer/OAuth механизма. ChatGPT custom MCP недоступен на текущем Free плане; OAuth отложен до наличия Business/Enterprise/Edu workspace.
 
 ## Совместимость клиентов: подтверждённые ограничения
 
@@ -215,4 +217,5 @@
 
 - 2026-12-17 — проверена официальная документация Manus: custom remote MCP server можно добавить по URL или импортировать JSON-конфигурацию. В `MCP_CONNECTOR.md` добавлены шаги подключения и явно отмечено, что настройка Bearer header и end-to-end тест остаются непроверенными.
 - 2026-12-17 — план перестроен по приоритетам: сначала MCP core/security, затем клиенты/auth, production deployment, media/tools; после прохождения MCP критериев — единая модель данных, Kanban, месячный/недельный календарь и сквозной выпуск.
+- 2026-12-17 — усилен MCP transport/version validation, JSON-RPC regression coverage, account isolation, CAS conflict handling, server-side input validation и атомарный D1 cap для активных токенов. Gemini CLI/Claude Code инструкции проверены по официальной документации; Manus/ChatGPT ограничения явно зафиксированы.
 - 2026-12-17 — CI прошёл на HEAD `3fe48a36144b3f2e005732821e2166143b427006`: тесты данных, sync, MCP auth/tools/rate-limit/media URL и frontend build успешны. Vercel Preview deployment завершён. Worker production deploy и D1 migration не выполнялись.
