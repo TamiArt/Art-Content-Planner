@@ -94,7 +94,7 @@ Official Manus setup: https://manus.im/features/connectors and https://manus.im/
 
 ## ChatGPT custom MCP connection (OAuth)
 
-The Worker now includes an OAuth authorization-server implementation for the ChatGPT custom MCP flow. The implementation is in a development branch and is not production-ready until the D1 migration is applied to the verified ART CONTENT PLANNER database, the Worker is deployed, and an eligible ChatGPT workspace completes a real connection test.
+The Worker now includes an OAuth authorization-server implementation for the ChatGPT custom MCP flow. The additive D1 migration `0003_mcp_oauth.sql` was applied to the verified ART CONTENT PLANNER database on 2026-12-17. Production release still requires deploying the current Worker bundle and completing a real connection test from an eligible ChatGPT workspace.
 
 **Connection settings after release:**
 - Connection: **URL**
@@ -116,7 +116,7 @@ Legacy per-client Bearer tokens remain supported for existing MCP clients. OAuth
 
 OpenAI currently documents custom MCP server connections for ChatGPT Business and Enterprise/Edu workspaces on web; Free, Go, Plus and Pro personal plans are not listed as eligible. Business creation is restricted to workspace admins/owners; Enterprise/Edu access follows workspace permissions and RBAC. This means a Free personal account cannot currently add this custom MCP server directly. The connection flow is configured in Plugins → Add custom MCP server, with a public HTTPS URL and OAuth authentication. The server advertises DCR (`client_id_metadata_document_supported: false`), which remains a supported registration path; OpenAI recommends CIMD where implemented. See https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt and https://developers.openai.com/plugins/build/auth.
 
-**Verification status:** GitHub Actions run #199 passed on the previous implementation commit. The latest security hardening commit adds IPv4-literal URL rejection and expanded regression cases; its CI run is pending. The D1 migration has not been applied, the current Worker deployment is older than this branch, and no live ChatGPT connection has been verified.
+**Verification status:** GitHub Actions run #209 passed TypeScript, regression tests, Vite build, and the minified Cloudflare Worker bundle build. Migration `0003_mcp_oauth.sql` is applied and recorded. The current Worker deployment is still older than this branch; no live ChatGPT connection has been verified.
 
 ## Deploy and migrate
 
@@ -127,14 +127,14 @@ npx wrangler d1 migrations apply art-content-planner-db --remote --config worker
 npx wrangler deploy --config worker/wrangler.toml
 ```
 
-Apply only migrations not already recorded in the verified D1 migration ledger. The live ledger currently contains `0001_initial.sql` and `0002_mcp_tokens.sql`; `0003_mcp_oauth.sql` remains pending. Do not reapply migrations already recorded as applied. Before every database operation, re-verify that Worker `art-content-planner-api` binding `DB` points to D1 `art-content-planner-db` with ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. These commands require the repository owner's authenticated Cloudflare Wrangler session. No migration or deployment was performed by the code changes in this branch.
+Migration `0003_mcp_oauth.sql` has already been applied to the verified D1 database and recorded in `d1_migrations` on 2026-12-17. Do not reapply it. The verified ledger contains `0001_initial.sql`, `0002_mcp_tokens.sql`, and `0003_mcp_oauth.sql`. Before every database operation, re-verify that Worker `art-content-planner-api` binding `DB` points to D1 `art-content-planner-db` with ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. The deploy command requires the repository owner's authenticated Cloudflare Wrangler session. The migration is complete; only the Worker deployment and live endpoint checks remain.
 
 ## Current limitations
 
 - MCP accepts up to three public HTTPS image URLs per post/idea. The editor displays these URLs as image previews.
 - Binary file upload from a chat/device is not implemented. A client must provide a public HTTPS URL; a private ChatGPT attachment or temporary sandbox link is not automatically transferred.
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
-- OAuth support is implemented in the development branch but still requires D1 migration, Worker deployment, and live ChatGPT connection testing. Current plan eligibility is controlled by OpenAI and must be checked in the user's ChatGPT UI.
+- OAuth support is implemented and the D1 migration is applied. The Worker deployment and live ChatGPT connection test remain pending. Current ChatGPT plan eligibility is restricted to Business and Enterprise/Edu workspaces; Free personal accounts cannot currently add custom MCP servers.
 - Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
 - Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot. Idempotency keys make retries of create operations safe after uncertain responses.
 - The server does not expose delete tools.
