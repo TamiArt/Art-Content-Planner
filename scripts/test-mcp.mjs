@@ -160,13 +160,21 @@ try {
   const invalidTool = await call({ jsonrpc: '2.0', id: 35, method: 'tools/call', params: { name: 'not_a_tool', arguments: {} } });
   assert.equal(invalidTool.body.error.code, -32602);
 
+  const invalidLimit = await call({ jsonrpc: '2.0', id: 43, method: 'tools/call', params: { name: 'list_posts', arguments: { limit: 0 } } });
+  assert.equal(invalidLimit.body.result.isError, true, 'limits outside the schema must be rejected server-side');
+  const invalidDate = await call({ jsonrpc: '2.0', id: 44, method: 'tools/call', params: { name: 'list_posts', arguments: { date_from: '2026-02-31' } } });
+  assert.equal(invalidDate.body.result.isError, true, 'invalid calendar dates must be rejected');
+  const unsafeMedia = await call({ jsonrpc: '2.0', id: 45, method: 'tools/call', params: { name: 'create_post', arguments: { topic: 'Invalid media test', media_urls: ['http://not-secure.example/image.png'] } } });
+  assert.equal(unsafeMedia.body.result.isError, true, 'non-HTTPS media URLs must be rejected');
+  assert.equal(JSON.parse(db.snapshot.payload).posts.length, 1, 'rejected tool inputs must not mutate the account snapshot');
+
   db.forceRevisionChangeForUser = 42;
   const raced = await call({ jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'must not overwrite concurrent edit' } } } });
   assert.equal(raced.body.result.isError, true, 'a stale revision must be reported as a tool error');
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
   assert.equal(db.snapshot.revision, 6, 'the concurrent revision must remain intact');
 
-  for (let index = 0; index < 47; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
+  for (let index = 0; index < 44; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
   assert.equal(limited.response.status, 429, 'MCP tokens must be rate limited to 60 requests per minute');
 
