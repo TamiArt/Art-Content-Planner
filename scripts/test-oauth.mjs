@@ -29,6 +29,7 @@ class OAuthDbStatement {
       const row = this.db.codes.get(this.values[0]);
       return row && !row.used_at ? row : null;
     }
+    if (q.includes('FROM oauth_access_tokens WHERE token_hash')) { const row = this.db.access.get(this.values[0]); return row && !row.revoked_at ? row : null; }
     if (q.includes('FROM oauth_refresh_tokens WHERE token_hash')) return this.db.refresh.get(this.values[0]) ?? null;
     return null;
   }
