@@ -7,7 +7,8 @@
     "build": "vite build",
     "dev": "vite",
     "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs && node scripts/test-mcp.mjs && node scripts/test-oauth.mjs",
-    "typecheck": "npx --yes --package typescript@5.9.3 tsc --noEmit"
+    "typecheck": "npx --yes --package typescript@5.9.3 tsc --noEmit",
+    "build:worker": "esbuild worker/index.ts --bundle --format=esm --target=es2022 --outfile=worker/dist/index.js"
   },
   "dependencies": {
     "react": "18.3.1",
