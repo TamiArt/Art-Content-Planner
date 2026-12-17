@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs && node scripts/test-mcp.mjs",
+    "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs && node scripts/test-mcp.mjs && node scripts/test-oauth.mjs",
     "typecheck": "npx --yes --package typescript@5.9.3 tsc --noEmit"
   },
   "dependencies": {
