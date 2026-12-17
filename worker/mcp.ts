@@ -134,6 +134,7 @@ const toolDefinitions = [
         format: { type: 'string', enum: ['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'] },
         status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'] },
         hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+        media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
         cta: { type: 'string', maxLength: 2000 },
       },
       additionalProperties: false,
@@ -157,6 +158,7 @@ const toolDefinitions = [
             platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
             format: { type: 'string' }, cta: { type: 'string', maxLength: 2000 },
             hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+            media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3 },
           },
           additionalProperties: false,
         },
@@ -178,6 +180,7 @@ const toolDefinitions = [
         title: { type: 'string', minLength: 1, maxLength: 300 },
         description: { type: 'string', maxLength: 10000 },
         tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
+        images: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
         planned_date: { type: 'string' }, planned_time: { type: 'string' },
       },
       additionalProperties: false,
@@ -193,6 +196,12 @@ const isDate = (value: unknown): value is string => {
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
+
+const isSafeImageList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= 3 && value.every((item) =>
+    typeof item === 'string' && item.length <= 2048 && /^https:\\/\\//i.test(item) &&
+    (() => { try { return new URL(item).protocol === 'https:'; } catch { return false; } })(),
+  );
 
 const isTime = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -259,6 +268,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.format !== undefined && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'].includes(String(args.format))) throw new Error('Unsupported post format.');
     if (args.status !== undefined && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(String(args.status))) throw new Error('Unsupported post status.');
     if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
+    if (args.media_urls !== undefined && !isSafeImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
     const { row, data } = await readSnapshot(db, userId);
     const id = crypto.randomUUID();
     const post = {
@@ -268,6 +278,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       topic, idea: args.idea ?? '', hookVariants: [], visualScenario: args.visual_scenario ?? '',
       textStructure: '', cta: args.cta ?? '', seoKeys: [], lsiKeys: [],
       hashtags: Array.isArray(args.hashtags) ? args.hashtags.slice(0, 5) : [],
+      mediaUrls: Array.isArray(args.media_urls) ? args.media_urls : [],
       aiResponse: args.caption ?? '', status: args.status ?? (args.date ? 'scheduled' : 'text-ready'),
     };
     (data.posts as unknown[]).push(post);
@@ -286,7 +297,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     const fieldMap: Record<string, string> = {
       topic: 'topic', idea: 'idea', caption: 'aiResponse', visual_scenario: 'visualScenario',
       date: 'date', time: 'time', status: 'status', platform: 'platform',
-      format: 'format', cta: 'cta', hashtags: 'hashtags',
+      format: 'format', cta: 'cta', hashtags: 'hashtags', media_urls: 'mediaUrls',
     };
     for (const [key, value] of Object.entries(updates)) {
       const field = fieldMap[key];
@@ -296,6 +307,7 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       if (key === 'topic' && (typeof value !== 'string' || !value.trim() || value.length > 300)) throw new Error('topic must be a non-empty string of at most 300 characters.');
       if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > 20000)) throw new Error(`${key} must be text within the allowed length.`);
       if (key === 'hashtags' && (!Array.isArray(value) || value.length > 5 || value.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
+      if (key === 'media_urls' && !isSafeImageList(value)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
       if (key === 'status' && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'].includes(String(value))) throw new Error('Unsupported post status.');
       if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
       post[field] = value;
@@ -311,11 +323,13 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use a real calendar date in YYYY-MM-DD format.');
     if (args.planned_time !== undefined && !isTime(args.planned_time)) throw new Error('planned_time must use HH:mm.');
     if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 30 || args.tags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('tags must contain up to 30 text values.');
+    if (args.images !== undefined && !isSafeImageList(args.images)) throw new Error('images must contain up to three public HTTPS image URLs.');
     const { row, data } = await readSnapshot(db, userId);
     const idea = {
       id: crypto.randomUUID(), createdAt: new Date().toISOString(), title,
       description: args.description ?? '',
       tags: Array.isArray(args.tags) ? args.tags.slice(0, 30) : [],
+      ...(Array.isArray(args.images) ? { images: args.images } : {}),
       ...(args.planned_date ? { plannedDate: args.planned_date } : {}),
       ...(args.planned_time ? { plannedTime: args.planned_time } : {}),
     };
