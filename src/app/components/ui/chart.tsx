@@ -124,6 +124,7 @@ function ChartTooltipContent({
     label?: any;
     labelFormatter?: (label: any, payload: any[]) => React.ReactNode;
     formatter?: (...args: any[]) => React.ReactNode;
+    labelClassName?: string;
     hideLabel?: boolean;
     hideIndicator?: boolean;
     indicator?: "line" | "dot" | "dashed";
