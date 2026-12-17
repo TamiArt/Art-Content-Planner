@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { countImportConflicts } from '../utils/mergeAppData';
 import type { AppData } from '../types';
+import McpConnections from '../components/McpConnections';
 import { Download, Upload, RefreshCw, Cloud, FileCheck2, X } from 'lucide-react';
 
 interface ImportPreview {
@@ -89,6 +90,8 @@ const Settings: React.FC = () => {
         <p>Состояние: {syncStatus === 'synced' ? 'все изменения синхронизированы' : syncStatus === 'syncing' ? 'сохраняем изменения…' : syncStatus === 'offline' ? 'нет сети — изменения сохранятся после подключения' : 'требуется проверить соединение с сервером'}.</p>
         <p><small>Для входа на телефоне откройте тот же адрес приложения и используйте эту почту и пароль.</small></p>
       </section>
+
+      <McpConnections />
 
       <section className="card">
         <h2>Данные приложения</h2>
