@@ -120,7 +120,7 @@ OpenAI currently documents custom MCP server connections for ChatGPT Business an
 
 ## Deploy and migrate
 
-Use the branch's GitHub Actions workflow; it runs the quality suite, verifies the exact ART account, Worker and D1 identity, deploys the pinned Wrangler configuration and rechecks binding and public OAuth discovery. Both repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are configured. Never disclose secret values.
+Use the branch's GitHub Actions workflow; it runs the quality suite, verifies the exact ART account, Worker and D1 identity, deploys the pinned Wrangler configuration and rechecks binding and public OAuth discovery. Both repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are configured. **Deployment gate status (2026-12-18):** CI #216 quality passed; the gate rejected ART D1 metadata with HTTP 401 / Cloudflare 10000 before deploying the new code. Existing production version remains active. Add Account → D1 → Read (or D1 Metadata Read if offered) to the ART deployment token, keep Workers Scripts → Edit, update the repository secret if its value changes, and rerun failed job [#216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840). Do not weaken the gate. Never disclose secret values.
 
 The verified migration ledger contains `0001_initial.sql`, `0002_mcp_tokens.sql` and `0003_mcp_oauth.sql`. Do not reapply them. Before every D1 operation re-verify Worker `art-content-planner-api`, binding `DB`, D1 name `art-content-planner-db` and UUID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. Do not list, open, inspect or use other projects. If verification fails, stop. A code rollback does not roll back D1 data.
 

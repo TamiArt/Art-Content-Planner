@@ -10,7 +10,8 @@
 - MCP Streamable HTTP + OAuth 2.1 (DCR, PKCE S256, refresh rotation, revoke) и legacy Bearer. 11 tools, небольшие raster image uploads и idempotency keys; одна каноническая запись и общий snapshot.
 - Production smoke 2026-12-18: health, discovery/challenge, DCR, login/consent, PKCE, код и replay, initialize, 11 tools, создание/редактирование, image upload, deduplication, общий snapshot, изоляция двух тестовых аккаунтов, refresh/replay и revoke — PASS. OAuth-токены отозваны, тестовые сессии завершены; тестовые аккаунты оставлены изолированными.
 - Действующий URL указан в [MCP_CONNECTOR.md](./MCP_CONNECTOR.md). Реальные подключения Gemini CLI, Claude Code, Manus и ChatGPT в пользовательских клиентах всё ещё не подтверждены; протокольный тест не заменяет клиентский E2E.
-- Текущий финальный шаг: fail-closed проверка целевого аккаунта/Worker/D1 в CI до и после deployment, исправление CAS веб-синхронизации и default scope OAuth; итоговый CI и deployment проверить отдельно.
+- Финальные исправления (fail-closed CI gate, атомарный web-sync CAS, default OAuth scope) прошли quality в [#215](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50377646444) и [#216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840). Новый deploy остановлен до публикации: `ART D1 metadata: HTTP 401`, Cloudflare `10000`. Существующий Worker не изменён.
+- Блокер: владелец должен добавить Account → D1 → Read к API-токену ART, сохранить/обновить GitHub secret `CLOUDFLARE_API_TOKEN` при смене значения и повторить только failed deployment job #216. Не ослаблять gate, не выполнять миграции. После успеха подтвердить новую активную версию и post-deploy smoke.
 - Следующий продуктовый этап: единая модель данных (этап 4), затем Kanban Dashboard и календарь; до выпуска проверить оставшиеся клиентские сценарии и dependency advisories.
 
 ## Цель
@@ -94,8 +95,8 @@
 - [x] Worker развернут после успешного CI #214; точный D1 ID/binding подтверждён.
 - [x] Production health/discovery/initialize/tools/list/read/write/revoke проверены синтетическими аккаунтами; rate-limit проверен regression tests, нагрузочный production тест не выполнялся.
 - [x] Два синтетических аккаунта: чужие публикации не читаются и не изменяются через MCP.
-- [ ] Проверить Vercel rewrite/proxy и Settings UI с реальным Worker.
-- [ ] Обновить deployment/runbook с фактическими результатами, не хранить секреты в Git.
+- [x] Vercel `/api/auth/me` проксируется и возвращает ожидаемый 401 без сессии; визуальный Settings UI с реальным пользовательским аккаунтом ещё не проверен.
+- [x] Обновлены MCP_CONNECTOR.md, MCP_TEST_REPORT.md и DATABASE_SAFETY.md; секреты не хранятся в Git.
 - **Критерий завершения:** production Worker и D1 подтверждены реальными запросами; пользовательские данные изолированы; rollback/восстановление документированы.
 
 ### Этап 3 — MCP: полноценная работа с контентом и медиа
@@ -223,3 +224,5 @@
 
 - 2026-12-18 — GitHub Actions #214: quality + повторный production deployment успешны; активная версия Worker и точный ART DB ID подтверждены. Живой OAuth/MCP E2E на двух синтетических аккаунтах прошёл, включая изоляцию, idempotency, загрузку, refresh/revoke. Не затронуты ресурсы других проектов.
 - 2026-12-18 — добавлены fail-closed CI gate, read-only post-deployment smoke, regression tests для gate, атомарный CAS для PUT /api/sync и сохранение scope по умолчанию в OAuth consent. Не изменялась схема D1. Проверка нового коммита и итоговой версии — отдельный шаг.
+
+- 2026-12-18 — CI #215: typecheck, gate tests, MCP/OAuth tests, новый CAS regression и обе сборки PASS; первый deployment checkout failed из-за сети, повторный остановлен gate. CI #216: quality PASS, deployment fail-closed на ART D1 metadata HTTP 401 (10000), Wrangler не запущен; активная версия d9044a94-3a90-4723-8b37-01f632e160f5 подтверждена. Нужно D1 Read в токене ART; затем повторить #216. Vercel API anonymous proxy 401 подтверждён.
