@@ -1,8 +1,8 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest completed implementation/CI commit:** b6f3d20dcf46eebb4e03c5ddbc41091719088e17  
-**GitHub Actions:** PASS — [run #209](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50123035655), including typecheck, regression tests, Vite build, minified Cloudflare Worker bundle build and artifact upload.  
+**Latest verified deployment commit:** fd6f2b2f6f27095b2b69ddf73c2aa8baa90d40b1  
+**GitHub Actions:** PASS — [run #214](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50128509069), including typecheck, regression tests, Vite build, minified Cloudflare Worker bundle build and artifact upload.  
 **Runtime:** Node.js 22
 
 ## Implemented
@@ -52,27 +52,27 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - No D1 schema change was introduced by Stage 3; no migration was applied during that stage.
 - A later read-only live verification on 2026-12-17 confirmed the target Worker binding `DB` points to `art-content-planner-db` with database ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983` in account `1055f3d6bec0a23df877a926d829209e`.
 - The verified D1 migration ledger now contains `0001_initial.sql`, `0002_mcp_tokens.sql`, and `0003_mcp_oauth.sql`; migration `0003_mcp_oauth.sql` was applied on 2026-12-17 at 18:11:32 UTC.
-- The deployed Worker version is older than the current branch. The migration is complete; Worker deployment and live endpoint/client tests remain pending.
+- 2026-12-18: Worker version d9044a94-3a90-4723-8b37-01f632e160f5 deployed and confirmed active; expected D1 UUID verified.
 - Before any future deployment or database operation, re-verify the Cloudflare account, Worker binding and exact D1 ID against the live account.
 
 ## Remaining release checks
 
-- Production Worker deployment and live MCP protocol/read/write tests are not performed by this branch.
-- Production tenant-isolation, upload and idempotency tests remain to be run against a dedicated test account after deployment. Do not use important production content for write smoke tests.
+- Production Worker deployed; live MCP protocol/read/write tests passed on dedicated synthetic accounts.
+- Production tenant isolation, raster upload and idempotency passed on two dedicated synthetic accounts; no real user publications were accessed.
 - The CI install reports 11 dependency advisories (1 low, 3 moderate, 5 high, 2 critical). They remain untriaged; this branch does not claim a clean dependency audit.
 - External MCP clients still require their own real connection tests. Documentation of a client command is not proof of a successful client connection.
 
 ## Stage decision
 
 **Stage 3 code implementation and CI: PASS.**  
-**Production release: NOT YET VERIFIED** until the Worker is deployed intentionally and live tests are completed.
+**Production MCP server release: PASS** for the tested protocol and operations. Real external client integration remains pending.
 
 ## Stage 4 — ChatGPT OAuth authorization (implementation complete; release pending)
 
 ### Implemented in the branch
 
 - Added `worker/oauth.ts` with OAuth authorization-server metadata, MCP protected-resource metadata, dynamic client registration for public clients, authorization-code flow with PKCE S256, explicit account login/consent, token exchange, refresh-token rotation, token revocation, and RFC 9207 issuer identification.
-- Added migration `0003_mcp_oauth.sql` for registered clients, one-time authorization codes, hashed access tokens, hashed refresh tokens, and token-family metadata. The migration is a code artifact only; it has **not** been applied to any D1 database.
+- Added migration `0003_mcp_oauth.sql` for registered clients, one-time authorization codes, hashed access tokens, hashed refresh tokens, and token-family metadata. The migration was applied and verified against the exact ART database on 2026-12-17.
 - Added resource/audience binding to the exact `/mcp` endpoint, expiry checks, scope separation (`planner:read` / `planner:write`), and a 60-request/minute access-token limit.
 - Added `get_profile` with a stable opaque per-account ID and OpenAI's `_meta["openai/profile"]` marker. Tool OAuth `securitySchemes` are published under `_meta`, with separate read/write scopes.
 - Kept legacy `acp_mcp_` Bearer credentials working for existing clients.
@@ -85,9 +85,21 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - The first CI run for the initial OAuth implementation failed at TypeScript typecheck due to a Web Crypto salt type mismatch. The type was corrected. **GitHub Actions run #194 (commit `ce1155ce`) passed TypeScript typecheck, all regression tests (including the OAuth suite), and the Vite production build.**
 - OAuth login attempts are throttled by a hashed email/IP identifier (eight failures lock the identifier for 15 minutes). These controls still require live operational validation.
 - DCR registration is limited to 20 registrations per source IP per 24 hours. Expired authorization codes, access tokens, refresh tokens, and stale login-attempt records are pruned during registration/token operations. Live operational behavior still requires post-deployment validation.
-- Apply migration `0003_mcp_oauth.sql` only after re-verifying the exact ART CONTENT PLANNER Worker binding and D1 database ID. No database operation has been performed in this stage.
-- Deploy only after CI and security review; no Worker deployment or production MCP test has been performed.
+- Migration 0003 applied previously; do not reapply.
+- Deployment and live protocol tests passed on December 18.
 - Complete a real OAuth connection in an eligible ChatGPT workspace and verify account isolation with a dedicated test account.
 
 **Stage 4 code, security regression tests, and Worker bundle build: PASS — GitHub Actions run #209.**  
-**Production release: PARTIALLY PREPARED** — the D1 migration is applied and the minified Worker bundle artifact is available from CI. The current Worker version has not yet been replaced, and a real ChatGPT OAuth connection has not been tested.
+**Production OAuth protocol: PASS.** A real ChatGPT OAuth connection in its own UI has not yet been tested.
+
+## Live acceptance — 2026-12-18
+
+- Exact Worker/account/D1 binding verified before smoke; GitHub Actions run #214 successful; version d9044a94-3a90-4723-8b37-01f632e160f5 active.
+- HTTP health, protected-resource metadata and authorization-server metadata; anonymous MCP HTTP 401 with discovery challenge: PASS.
+- Synthetic remote OAuth client: DCR, authorization page, consent, PKCE mismatch rejected, successful token exchange, code reuse rejected: PASS.
+- MCP initialize (2025-11-25), 11-tool discovery, profile, create/update post, unchanged ID on retry, PNG upload/retry dedup, same record through /api/sync: PASS.
+- Second synthetic account cannot read or write the first account's post: PASS.
+- Refresh rotation, old access-token invalidation, refresh replay family revocation, explicit revocation: PASS.
+- Both synthetic accounts remain intentionally isolated; all issued test tokens revoked and sessions logged out. No deletion or data restore performed. No other project resources inspected.
+- Separate client-level acceptance (ChatGPT, Gemini CLI, Claude Code, Manus), browser editor preview, load/rate-limit production tests and dependency audit remain open. No claim of actual external client connection.
+- Added automated target verification, atomic web-sync CAS, default OAuth scope regression; check the next CI run for those changes.

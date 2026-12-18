@@ -2,19 +2,16 @@
 
 > Актуальный план разработки Art Content Planner. Обновлять после каждого завершённого этапа. Не переписывать историю выполненных работ: менять статусы и добавлять новые пункты, сохраняя журнал.
 
-## Текущее состояние
+## Текущее состояние (2026-12-18)
 
-- Рабочая ветка: `chore/architecture-audit-baseline`; `main` не изменялась.
-- База: `main` SHA `5c2016da5e16673ffa17bab173dbf7717a49daa6`.
-- До текущего этапа: аудит архитектуры и исправление Settings import preview выполнены.
-- `TECHNICAL_ROADMAP.md` создан и ведётся по этапам.
-- Обязательные правила идентификации D1 и изоляции проектов зафиксированы в [DATABASE_SAFETY.md](./DATABASE_SAFETY.md); проверка точного ID обязательна перед каждой операцией с БД и перед деплоем.
-- MCP backend, Bearer-токены, базовые tools и экран управления подключениями добавлены в ветку; миграция `0002_mcp_tokens.sql` применена и проверена на точном ART D1 ID; production Worker ещё не развёрнут. Поддержаны публичные HTTPS image URLs, но не бинарная загрузка из чата.
-- Gemini CLI и Claude Code имеют документированные команды подключения. Manus официально поддерживает custom remote MCP по URL; проверка Bearer header и реального подключения ещё впереди. ChatGPT Free не поддерживает добавление собственного удалённого MCP-сервера.
-- Текущий backend: Cloudflare Worker + D1; аккаунтная авторизация — HttpOnly session cookie; данные приложения хранятся одним snapshot в D1.
-- GitHub Actions: `npm test` и `npm run build` прошли успешно на текущем source snapshot (HEAD `3fe48a36144b3f2e005732821e2166143b427006`).
-- Vercel Preview deployment для ветки завершился успешно. Это preview, не production.
-- Cloudflare Worker пока не развёрнут из текущей ветки; миграции `0001_initial.sql` и `0002_mcp_tokens.sql` отмечены в `d1_migrations` целевой ART D1 после проверки существующей схемы и успешного создания MCP-объектов.
+- Рабочая ветка: `feat/mcp-capabilities-image-idempotency`; `main` не изменять.
+- GitHub Actions [#214](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50128509069): повторный deployment после добавления секретов успешен; quality зелёный. Worker version `d9044a94-3a90-4723-8b37-01f632e160f5` активирована на 100%.
+- D1: `art-content-planner-db`, ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`, binding `DB`; проверено через API точного Worker. Миграции 0001–0003 применены ранее; повторно не применять.
+- MCP Streamable HTTP + OAuth 2.1 (DCR, PKCE S256, refresh rotation, revoke) и legacy Bearer. 11 tools, небольшие raster image uploads и idempotency keys; одна каноническая запись и общий snapshot.
+- Production smoke 2026-12-18: health, discovery/challenge, DCR, login/consent, PKCE, код и replay, initialize, 11 tools, создание/редактирование, image upload, deduplication, общий snapshot, изоляция двух тестовых аккаунтов, refresh/replay и revoke — PASS. OAuth-токены отозваны, тестовые сессии завершены; тестовые аккаунты оставлены изолированными.
+- Действующий URL указан в [MCP_CONNECTOR.md](./MCP_CONNECTOR.md). Реальные подключения Gemini CLI, Claude Code, Manus и ChatGPT в пользовательских клиентах всё ещё не подтверждены; протокольный тест не заменяет клиентский E2E.
+- Текущий финальный шаг: fail-closed проверка целевого аккаунта/Worker/D1 в CI до и после deployment, исправление CAS веб-синхронизации и default scope OAuth; итоговый CI и deployment проверить отдельно.
+- Следующий продуктовый этап: единая модель данных (этап 4), затем Kanban Dashboard и календарь; до выпуска проверить оставшиеся клиентские сценарии и dependency advisories.
 
 ## Цель
 
@@ -84,19 +81,19 @@
 - [ ] Gemini CLI: end-to-end тест подключения, tools discovery, чтение и запись.
 - [ ] Claude Code: end-to-end тест подключения, tools discovery, чтение и запись.
 - [ ] Manus: проверить фактический способ передачи HTTP Authorization header в актуальном интерфейсе/JSON-конфигурации; затем tools discovery, read/write smoke tests. Если произвольный header не поддерживается, исследовать только официальный совместимый auth flow — не обходить безопасность и не передавать секрет в URL/prompt.
-- [ ] ChatGPT: OAuth 2.1 / MCP authorization discovery, PKCE и refresh tokens не реализовывать для текущего Free аккаунта: OpenAI официально указывает Business и Enterprise/Edu как поддерживаемые планы. Вернуться к реализации только при наличии подходящего workspace и разрешений администратора.
+- [x] ChatGPT: OAuth 2.1 / MCP discovery, DCR, PKCE S256, refresh и revoke реализованы и проверены протокольным production smoke. Реальный вход в клиенте зависит от доступности custom MCP и разрешений workspace; не выдавать протокольный тест за подключение ChatGPT.
 - [x] Обновить Settings и MCP_CONNECTOR.md: инструкции, отдельные токены, статусы проверки и ограничения каждого клиента.
-- [ ] Проверить отзыв токена и поведение уже подключённого клиента после revoke.
+- [x] Протокольная проверка refresh/replay и revoke на production; внешние клиенты пока не проверены.
 - **Критерий завершения:** каждый клиент помечен одним из статусов verified, protocol-compatible / auth-unverified, unavailable on current plan; для статуса verified подтверждены реальные read/write операции.
 
 ### Этап 2 — MCP: deployment и проверка в реальной среде
 **Цель:** безопасно развернуть сервер и проверить работу на настоящей D1, а не только в тестовой сборке.
 
-- [ ] Проверить Cloudflare Worker bindings, environment variables, route и D1 binding без изменения auth DB.
-- [ ] Применить только проверенную migration 0002_mcp_tokens.sql к правильной базе art-content-planner-db; перед применением проверить backup/схему и отсутствие destructive SQL.
-- [ ] Развернуть Worker из проверенного source после зелёного CI; перед deploy повторно сверить D1 ID и binding.
-- [ ] Проверить health/initialize/tools/list/read/write/revoke/rate-limit в production endpoint тестовым аккаунтом.
-- [ ] Проверить две учётные записи и независимость их данных на удалённой D1.
+- [x] Проверены точный Worker, активная версия, URL и D1 binding через Cloudflare API.
+- [x] Миграции 0001–0003 уже применены к проверенной ART D1; не повторять.
+- [x] Worker развернут после успешного CI #214; точный D1 ID/binding подтверждён.
+- [x] Production health/discovery/initialize/tools/list/read/write/revoke проверены синтетическими аккаунтами; rate-limit проверен regression tests, нагрузочный production тест не выполнялся.
+- [x] Два синтетических аккаунта: чужие публикации не читаются и не изменяются через MCP.
 - [ ] Проверить Vercel rewrite/proxy и Settings UI с реальным Worker.
 - [ ] Обновить deployment/runbook с фактическими результатами, не хранить секреты в Git.
 - **Критерий завершения:** production Worker и D1 подтверждены реальными запросами; пользовательские данные изолированы; rollback/восстановление документированы.
@@ -108,10 +105,10 @@
 - [x] Обновление существующей записи через update_post.
 - [x] До трёх публичных HTTPS image URLs в постах/идеях.
 - [ ] Добавить недостающие read/write tools только после инвентаризации существующих моделей и UX: получение одной публикации по ID, безопасное обновление текста/платформы/даты/статуса/медиа, фильтры и pagination при необходимости.
-- [ ] Для изменений существующих записей возвращать текущие данные и revision; сохранять compare-and-swap, не добавлять destructive delete в MVP.
-- [ ] Реализовать безопасную передачу бинарных изображений или временную загрузку в существующее/согласованное хранилище без обязательного публичного URL и без платного стороннего сервиса.
+- [x] MCP изменения возвращают запись и revision, CAS сохраняется; destructive delete не добавлен.
+- [x] Безопасная ограниченная Base64-загрузка PNG/JPEG/WebP/GIF в общий snapshot; production upload и deduplication проверены.
 - [ ] Проверить image upload → preview в редакторе → отображение на другом устройстве → доступ через MCP.
-- [ ] Добавить идемпотентность для повторных запросов create, чтобы сетевой retry не создавал дубликаты.
+- [x] Idempotency key для create_post/create_idea; production retry create_post возвращает тот же ID.
 - **Критерий завершения:** агент может безопасно найти, создать и обновить одну каноническую запись и прикрепить к ней медиа без дублирования.
 
 ### Этап 4 — Единая модель данных для всех разделов
@@ -179,7 +176,7 @@
 ## Правила для любого агента
 
 ### Разрешено
-- Работать только в текущей согласованной ветке `chore/architecture-audit-baseline`.
+- Работать только в текущей согласованной ветке `feat/mcp-capabilities-image-idempotency`.
 - До изменения читать актуальные файлы и проверять HEAD ветки.
 - Добавлять небольшие модули и тесты; переиспользовать существующие типы, D1, API и sync.
 - Обновлять этот roadmap и `ARCHITECTURE.md` после архитектурных изменений.
@@ -187,6 +184,7 @@
 
 ### Запрещено
 - Изменять `main`; делать force-push, reset или destructive migration.
+- Открывать, проверять, изменять или использовать ресурсы других проектов. Перед каждой операцией с D1 проверять точный ID, включая чтение.
 - Добавлять обязательные платные API/сервисы или скрытые подписки.
 - Хранить пароль, открытые токены и секреты в коде, логах или Git.
 - Обходить auth, изоляцию аккаунтов, валидацию и защиту от потери данных.
@@ -222,3 +220,6 @@
 - 2026-12-17 — план перестроен по приоритетам: сначала MCP core/security, затем клиенты/auth, production deployment, media/tools; после прохождения MCP критериев — единая модель данных, Kanban, месячный/недельный календарь и сквозной выпуск.
 - 2026-12-17 — усилен MCP transport/version validation, JSON-RPC regression coverage, account isolation, CAS conflict handling, server-side input validation и атомарный D1 cap для активных токенов. Gemini CLI/Claude Code инструкции проверены по официальной документации; Manus/ChatGPT ограничения явно зафиксированы.
 - 2026-12-17 — CI прошёл на HEAD `3fe48a36144b3f2e005732821e2166143b427006`: тесты данных, sync, MCP auth/tools/rate-limit/media URL и frontend build успешны. Vercel Preview deployment завершён. Worker production deploy и D1 migration не выполнялись.
+
+- 2026-12-18 — GitHub Actions #214: quality + повторный production deployment успешны; активная версия Worker и точный ART DB ID подтверждены. Живой OAuth/MCP E2E на двух синтетических аккаунтах прошёл, включая изоляцию, idempotency, загрузку, refresh/revoke. Не затронуты ресурсы других проектов.
+- 2026-12-18 — добавлены fail-closed CI gate, read-only post-deployment smoke, regression tests для gate, атомарный CAS для PUT /api/sync и сохранение scope по умолчанию в OAuth consent. Не изменялась схема D1. Проверка нового коммита и итоговой версии — отдельный шаг.

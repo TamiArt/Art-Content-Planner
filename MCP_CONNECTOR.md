@@ -2,7 +2,7 @@
 
 ## Status
 
-- Configured target endpoint: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp` (production reachability and deployment are not yet verified from this branch).
+- Configured target endpoint: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp` (live health, OAuth discovery and authenticated MCP verified on 2026-12-18).
 - Transport implementation: MCP Streamable HTTP, stateless JSON responses; supports JSON responses and protocol-version negotiation.
 - Authentication: legacy per-client Bearer tokens remain supported; ChatGPT custom MCP uses OAuth 2.1 with authorization code + PKCE S256.
 - Legacy token lifecycle: create, list metadata, revoke. Raw Bearer tokens are shown once; only their hashes are stored in D1.
@@ -75,7 +75,7 @@ Do not perform write smoke tests against important production content. The serve
 | Gemini CLI | Yes; remote HTTP + Bearer header | Pending a test in the user's CLI |
 | Claude Code | Yes; remote HTTP + Bearer header | Pending a test in the user's CLI |
 | Manus | Remote URL supported; auth header not established by the published setup guide | Blocked pending confirmation of a supported secure auth mechanism |
-| ChatGPT | Custom MCP setup exists for eligible workspaces | OAuth is implemented in this branch; production release and a real connection test are pending. Check current ChatGPT workspace eligibility in the product UI. |
+| ChatGPT | Custom MCP setup exists for eligible workspaces | OAuth deployed and protocol-tested; real ChatGPT UI connection still pending. Check workspace eligibility in the product UI. |
 
 ## Connect Manus
 
@@ -94,9 +94,9 @@ Official Manus setup: https://manus.im/features/connectors and https://manus.im/
 
 ## ChatGPT custom MCP connection (OAuth)
 
-The Worker now includes an OAuth authorization-server implementation for the ChatGPT custom MCP flow. The additive D1 migration `0003_mcp_oauth.sql` was applied to the verified ART CONTENT PLANNER database on 2026-12-17. Production release still requires deploying the current Worker bundle and completing a real connection test from an eligible ChatGPT workspace.
+The Worker now includes an OAuth authorization-server implementation for the ChatGPT custom MCP flow. The additive D1 migration `0003_mcp_oauth.sql` was applied to the verified ART CONTENT PLANNER database on 2026-12-17. The Worker is deployed and the OAuth protocol flow has passed a live test. A real connection from ChatGPT still requires a supported workspace and the user's consent.
 
-**Connection settings after release:**
+**Connection settings:**
 - Connection: **URL**
 - Server URL: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp`
 - Authentication: **OAuth**
@@ -116,25 +116,20 @@ Legacy per-client Bearer tokens remain supported for existing MCP clients. OAuth
 
 OpenAI currently documents custom MCP server connections for ChatGPT Business and Enterprise/Edu workspaces on web; Free, Go, Plus and Pro personal plans are not listed as eligible. Business creation is restricted to workspace admins/owners; Enterprise/Edu access follows workspace permissions and RBAC. This means a Free personal account cannot currently add this custom MCP server directly. The connection flow is configured in Plugins → Add custom MCP server, with a public HTTPS URL and OAuth authentication. The server advertises DCR (`client_id_metadata_document_supported: false`), which remains a supported registration path; OpenAI recommends CIMD where implemented. See https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt and https://developers.openai.com/plugins/build/auth.
 
-**Verification status:** GitHub Actions run #212 passed TypeScript, regression tests, Vite build, and the minified Cloudflare Worker bundle build. Migration `0003_mcp_oauth.sql` is applied and recorded. The deployment job was added but could not publish because the repository Actions secret `CLOUDFLARE_API_TOKEN` is not configured. The production Worker remains on its previous version; no live ChatGPT connection has been verified.
+**Verification status:** GitHub Actions [#214](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50128509069) quality and deployment succeeded after the repository secrets were added. Cloudflare confirmed Worker version `d9044a94-3a90-4723-8b37-01f632e160f5` with 100% traffic and the expected ART D1 binding. A live synthetic OAuth client completed DCR, sign-in/consent, PKCE, token exchange, initialization, discovery of 11 tools, post creation/update, raster upload, deduplication, two-account isolation and revocation. Real ChatGPT UI connection remains unverified.
 
 ## Deploy and migrate
 
-From the repository root, after reviewing the migration:
+Use the branch's GitHub Actions workflow; it runs the quality suite, verifies the exact ART account, Worker and D1 identity, deploys the pinned Wrangler configuration and rechecks binding and public OAuth discovery. Both repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are configured. Never disclose secret values.
 
-```bash
-npx wrangler d1 migrations apply art-content-planner-db --remote --config worker/wrangler.toml
-npx wrangler deploy --config worker/wrangler.toml
-```
-
-Migration `0003_mcp_oauth.sql` has already been applied to the verified D1 database and recorded in `d1_migrations` on 2026-12-17. Do not reapply it. The verified ledger contains `0001_initial.sql`, `0002_mcp_tokens.sql`, and `0003_mcp_oauth.sql`. Before every database operation, re-verify that Worker `art-content-planner-api` binding `DB` points to D1 `art-content-planner-db` with ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. The automated deploy job requires the repository Actions secret `CLOUDFLARE_API_TOKEN`; the workflow does not read or print its value. To configure it, open GitHub → repository Settings → Secrets and variables → Actions → New repository secret. Set the name to `CLOUDFLARE_API_TOKEN` and the value to a Cloudflare API token scoped only to this account with Workers Scripts:Edit and D1:Read permissions. Never paste the token into chat, source files, commits, or logs. After saving it, rerun failed workflow run #212 or push a new commit to this branch. The workflow runs quality checks first, then deploys this Worker configuration. Migration is complete; after the secret is configured, only deployment and live endpoint checks remain.
+The verified migration ledger contains `0001_initial.sql`, `0002_mcp_tokens.sql` and `0003_mcp_oauth.sql`. Do not reapply them. Before every D1 operation re-verify Worker `art-content-planner-api`, binding `DB`, D1 name `art-content-planner-db` and UUID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. Do not list, open, inspect or use other projects. If verification fails, stop. A code rollback does not roll back D1 data.
 
 ## Current limitations
 
 - MCP accepts up to three public HTTPS image URLs per post/idea. The editor displays these URLs as image previews.
-- Binary file upload from a chat/device is not implemented. A client must provide a public HTTPS URL; a private ChatGPT attachment or temporary sandbox link is not automatically transferred.
+- Small supported raster images can be transferred via the upload_image Base64 tool (180 KiB per image, 512 KiB total inline account quota). The client must supply the actual bytes; private chat attachments/sandbox links are not automatically forwarded.
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
-- OAuth support is implemented and the D1 migration is applied. The Worker deployment and live ChatGPT connection test remain pending. Current ChatGPT plan eligibility is restricted to Business and Enterprise/Edu workspaces; Free personal accounts cannot currently add custom MCP servers.
+- OAuth and D1 migration are deployed and live-tested at protocol level. Actual client sign-in and tool access still require a supported client/workspace.
 - Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
 - Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot. Idempotency keys make retries of create operations safe after uncertain responses.
 - The server does not expose delete tools.

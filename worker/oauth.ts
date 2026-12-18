@@ -162,6 +162,8 @@ async function authorize(request: Request, env: OAuthEnv) {
   if (scopes.length === 0 || scopes.some((scope) => !allowedScopes.has(scope))) {
     return authErrorRedirect(redirectUri, state, issuer, 'invalid_scope', 'Requested scope is not supported.');
   }
+  // Persist the resolved default scope through the consent form even if the client omitted scope.
+  params.set('scope', scopes.join(' '));
   if (request.method === 'GET') return page(params, client.client_name);
   const email = (params.get('email') ?? '').trim().toLowerCase();
   const password = params.get('password') ?? '';

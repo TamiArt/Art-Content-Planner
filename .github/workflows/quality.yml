@@ -23,6 +23,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test production deployment safety gate
+        run: python3 scripts/test-art-deploy.py
+
       - name: TypeScript typecheck
         run: npm run typecheck
 
@@ -67,19 +70,26 @@ jobs:
       - name: Build Cloudflare Worker bundle
         run: npm run build:worker
 
-      - name: Verify Cloudflare deployment credential
+      - name: Verify exact ART account, Worker and D1 binding before deployment
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::Missing repository Actions secret CLOUDFLARE_API_TOKEN. Add it in Settings > Secrets and variables > Actions. Do not paste the token into the repository or chat."
-            exit 1
-          fi
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 scripts/verify-art-deploy.py
 
       - name: Deploy verified Worker configuration
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: '1055f3d6bec0a23df877a926d829209e'
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4.175.0'
           command: deploy --config worker/wrangler.toml
+
+      - name: Verify exact ART binding after deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 scripts/verify-art-deploy.py
+
+      - name: Check live MCP OAuth discovery and anonymous rejection
+        run: |
+          python3 scripts/smoke-art-endpoint.py

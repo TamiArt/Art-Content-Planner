@@ -23,9 +23,12 @@ Before deploying ART CONTENT PLANNER:
 2. Verify the target D1 database ID is exactly `841f3c34-3c3e-4dab-87b8-adb1f4e88983`.
 3. Verify the Worker D1 binding `DB` points to that exact database ID and to `art-content-planner-db`.
 4. Stop if any value is missing, ambiguous, or mismatched. Do not deploy until resolved.
-5. Apply only the migration(s) explicitly intended for ART CONTENT PLANNER, after verifying the target database ID again immediately before the migration.
+5. Automated CI must verify the account secret, local configuration, live Worker binding and exact database metadata immediately before deploy and recheck the live binding after deployment. Fail closed; never try a different account or database.
+6. Apply only the migration(s) explicitly intended for ART CONTENT PLANNER, after verifying the target database ID again immediately before the migration.
 
 ## 3. Strict project isolation
+
+- **Never open, inspect, read, query, modify, or use resources belonging to any other project.** This includes account-wide resource listings and diagnostics. Use exact project-scoped endpoints only.
 
 - Never run an ART CONTENT PLANNER migration, SQL statement, restore, or deployment operation against PlantCare databases or any other project's databases/resources.
 - Never modify, delete, rename, recreate, or rebind another project's database or Worker as part of ART CONTENT PLANNER work.

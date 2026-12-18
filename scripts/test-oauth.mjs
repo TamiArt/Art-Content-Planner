@@ -149,6 +149,13 @@ try {
   assert.match(authorizationHtml, /Подключение Art Content Planner/);
   assert.match(authorizationHtml, /ChatGPT test/, 'the consent screen must identify the OAuth client requesting access');
 
+  const defaultScopeParams = new URLSearchParams(authParams);
+  defaultScopeParams.delete('scope');
+  const defaultScopePage = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${defaultScopeParams}`), env);
+  assert.equal(defaultScopePage.status, 200);
+  assert.match(await defaultScopePage.text(), /name="scope" value="planner:read planner:write offline_access"/,
+    'default scopes must survive the consent form when the client omits scope');
+
   authParams.set('email', email);
   authParams.set('password', password);
   authParams.set('consent', 'yes');
