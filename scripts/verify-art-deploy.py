@@ -4,6 +4,7 @@ import os
 import sys
 import tomllib
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 ACCOUNT = "1055f3d6bec0a23df877a926d829209e"
@@ -54,8 +55,19 @@ def main():
 
         def get(path):
             request = Request(API + path, headers={"Authorization": "Bearer " + token})
-            with urlopen(request, timeout=20) as response:
-                body = json.load(response)
+            target = "ART Worker settings" if path.endswith("/settings") else "ART D1 metadata"
+            try:
+                with urlopen(request, timeout=20) as response:
+                    body = json.load(response)
+            except HTTPError as error:
+                # Log only numeric status/code and our fixed target label, not the body or request.
+                codes = []
+                try:
+                    codes = [item["code"] for item in json.load(error).get("errors", [])
+                             if isinstance(item.get("code"), int)]
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    pass
+                raise ValueError(f"{target}: HTTP {error.code}; Cloudflare error codes {codes}") from None
             require(body.get("success") is True, "Cloudflare API rejected target verification")
             return body["result"]
 
