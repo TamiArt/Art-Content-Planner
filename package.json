@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs && node scripts/test-mcp.mjs && node scripts/test-oauth.mjs && node scripts/test-worker-sync.mjs && node scripts/test-mcp-settings.mjs && node scripts/test-planner.mjs",
+    "test": "node scripts/test-data.mjs && node scripts/test-sync-conflict.mjs && node scripts/test-mcp.mjs && node scripts/test-mcp-model.mjs && node scripts/test-raster-policy.mjs && node scripts/test-oauth.mjs && node scripts/test-worker-sync.mjs && node scripts/test-mcp-settings.mjs && node scripts/test-planner.mjs",
     "typecheck": "npx --yes --package typescript@5.9.3 tsc --noEmit",
     "build:worker": "esbuild worker/index.ts --bundle --minify --legal-comments=none --format=esm --target=es2022 --outfile=worker/dist/index.js"
   },

@@ -1,5 +1,7 @@
 import type { AppData } from '../types';
-import { needsSchedule } from './planner';
+import { needsSchedule, hasSchedule } from './planner';
+import { isPlatformFormat } from '../types/platforms';
+import { isCalendarDate,isClockTime } from './date';
 
 type Obj = Record<string, unknown>;
 const isObject = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -18,6 +20,7 @@ export type ConflictChoice = 'local'|'remote';
 export function reconcileSnapshots(base: AppData, local: AppData, remote: AppData, choice: ConflictChoice = 'remote') {
   const conflicts: string[] = [];
   const merge = (b: unknown, l: unknown, r: unknown, path: string): unknown => {
+    if (path === 'mcpIdempotency') return r; // server-owned ledger
     if (equal(l,b)) return r;
     if (equal(r,b) || equal(l,r)) return l;
     if (path === 'lastUpdated') return r;
@@ -36,6 +39,27 @@ export function reconcileSnapshots(base: AppData, local: AppData, remote: AppDat
     return choice === 'local' ? l : r;
   };
   let data = merge(base,local,remote,'') as AppData;
+  // A field-wise merge can combine individually valid changes into an invalid
+  // dependent pair (e.g. VK + Instagram format) or scheduled without a date.
+  const source=choice==='local'?local:remote;
+  const basePosts=new Map(base.posts.map(p=>[p.id,p]));
+  const sourcePosts=new Map(source.posts.map(p=>[p.id,p]));
+  data={...data,posts:data.posts.map(post=>{
+    const selected=sourcePosts.get(post.id),before=basePosts.get(post.id);
+    if(!selected||!before)return post;
+    let next=post;
+    if(!isPlatformFormat(post.platform,post.format)&&
+      (post.platform!==before.platform||post.format!==before.format)&&isPlatformFormat(selected.platform,selected.format)){
+      conflicts.push('posts/'+post.id+'/platform-format');
+      next={...next,platform:selected.platform,format:selected.format};
+    }
+    const valid=(p:typeof post)=>(p.date===''||isCalendarDate(p.date))&&isClockTime(p.time)&&(!needsSchedule(p.status)||hasSchedule(p));
+    if(!valid(post)&&(post.date!==before.date||post.time!==before.time||post.status!==before.status)&&valid(selected)){
+      conflicts.push('posts/'+post.id+'/schedule');
+      next={...next,date:selected.date,time:selected.time,status:selected.status};
+    }
+    return next;
+  })};
   // Independently approved month previews must not create a second generated post for
   // a slot that became occupied on the server during the CAS race.
   const originalIds=new Set(base.posts.map(p=>p.id));

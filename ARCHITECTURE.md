@@ -16,6 +16,14 @@ All product areas operate on the same account snapshot and the existing Worker/D
 - The platform set must be consistent across domain types, validation, editor, filters, calendar, Kanban, and MCP: Instagram, TikTok, VK, LinkedIn.
 - Main workflow must remain usable without mandatory paid subscriptions or paid API dependencies.
 
+## Shared validation and MCP capabilities (stages 3–4)
+
+- `src/types/postStatus.ts`, platform registry and `src/utils/recordPolicy.ts` define shared statuses, platform/format and schedule invariants, stable IDs and media limits. Import checks unique IDs; `worker/snapshot-policy.ts` enforces changed record fields and canonical references on web CAS, while preserving unchanged legacy data.
+- `src/utils/ideaConversion.ts` creates a stable linked publication atomically with its idea, shared by UI and MCP. Repeating conversion schedules or opens the same ID; a deleted linked post cannot be resurrected.
+- `src/utils/rasterMedia.ts` verifies raster container structure, geometry, canonical Base64 and quotas; shared editor checks actual browser decode. HTTPS references are never fetched by the Worker. New attachments are limited to three per record, 180 KiB each, 512 KiB inline/account.
+- `worker/mcp-schema.ts` validates advertised input schemas. `worker/mcp-idempotency.ts` stores compact fingerprint/ID receipts in the existing account snapshot. Only the server owns the ledger; CAS protects concurrent writes, no silent eviction, fail closed at quota. No duplicate copy of publication content or images, no schema migration.
+- `syncReconcile.ts` protects server ledger and resolves coupled status/schedule and platform/format fields together; canonical references and tombstones are preserved.
+
 ## Implemented product areas (stages 5–6, feature branch)
 
 - **Dashboard / Kanban:** a full route-level workspace with draggable task/publication cards, workflow columns, status persistence, and accessible keyboard alternatives.
@@ -104,7 +112,7 @@ Keep business rules in domain utilities rather than embedding them in page compo
 The audit was based on repository source and configuration inspection. The GitHub connector used for this pass can read and write repository files but does not provide a local checkout/runtime for executing the project's test and build commands. Therefore no test or build result is claimed here. CI results should be checked after pushing the branch.
 
 
-## MCP integration (audit branch)
+## MCP integration (historical audit branch; superseded by current implementation)
 
 - Endpoint: `POST /mcp`; transport: Streamable HTTP; JSON response mode; protocol version negotiation currently targets the 2025 MCP protocol versions.
 - Credentials are generated in Settings, scoped to the authenticated user, shown once, revocable, and stored as SHA-256 hashes in `mcp_tokens`.

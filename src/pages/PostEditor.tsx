@@ -122,6 +122,7 @@ function PostEditor() {
   const edited = useRef<Set<keyof Post>>(new Set());
   const initial = useRef<Post | undefined>(existingPost);
   const currentId = useRef(id);
+  const [mediaBusy,setMediaBusy]=useState(false);
   const [copied, setCopied] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
 
@@ -169,6 +170,7 @@ function PostEditor() {
   };
 
   const handleSave = () => {
+    if(mediaBusy)return;
     const postToSave: Post = {
       ...createEmptyPost(),
       ...formData,
@@ -305,6 +307,7 @@ function PostEditor() {
             type="button"
             className="btn btn-primary"
             onClick={handleSave}
+            disabled={mediaBusy}
           >
             Сохранить
           </button>
@@ -587,7 +590,7 @@ function PostEditor() {
         <section className="card">
           <h2>Контент</h2>
 
-          <PostMediaEditor images={formData.mediaUrls || []} otherImages={[...data.posts.filter(p=>p.id!==formData.id).flatMap(p=>p.mediaUrls||[]),...data.ideas.flatMap(i=>i.images||[])]} onChange={images=>handleChange('mediaUrls',images)}/>
+          <PostMediaEditor onBusyChange={setMediaBusy} images={formData.mediaUrls || []} otherImages={[...data.posts.filter(p=>p.id!==formData.id).flatMap(p=>p.mediaUrls||[]),...data.ideas.flatMap(i=>i.images||[])]} onChange={images=>handleChange('mediaUrls',images)}/>
 
           <div className="form-group">
             <label htmlFor="visual-scenario">Визуальный сценарий</label>

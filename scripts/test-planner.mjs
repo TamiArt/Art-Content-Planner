@@ -64,6 +64,18 @@ const conflict=m.reconcileSnapshots(old,web,{...old,posts:[{...original,status:'
 assert.deepEqual(conflict.conflicts,['posts/existing/status']);
 assert.equal(conflict.data.posts[0].status,'scheduled');
 assert.equal(m.reconcileSnapshots(old,web,{...old,posts:[{...original,status:'scheduled'}]},'local').data.posts[0].status,'visual-ready');
+// Individually valid edits cannot merge into an invalid schedule or platform-format pair.
+const baseline={...old,posts:[{...original,date:'2027-01-05',time:'12:00',status:'text-ready',platform:'Instagram',format:'Instagram Post'}]};
+const localSchedule={...baseline,posts:[{...baseline.posts[0],status:'scheduled'}]};
+const remoteSchedule={...baseline,posts:[{...baseline.posts[0],date:''}]};
+const scheduleConflict=m.reconcileSnapshots(baseline,localSchedule,remoteSchedule);
+assert.ok(scheduleConflict.conflicts.some(path=>path.endsWith('/schedule')));
+assert.equal(scheduleConflict.data.posts[0].status,'text-ready');
+assert.equal(m.reconcileSnapshots(baseline,localSchedule,remoteSchedule,'local').data.posts[0].date,'2027-01-05');
+const localPlatform={...baseline,posts:[{...baseline.posts[0],platform:'VK',format:'VK Post'}]};
+const remoteFormat={...baseline,posts:[{...baseline.posts[0],format:'Instagram Carousel'}]};
+const formatConflict=m.reconcileSnapshots(baseline,localPlatform,remoteFormat);
+assert.equal(formatConflict.data.posts[0].platform,'Instagram');assert.equal(formatConflict.data.posts[0].format,'Instagram Carousel');
 const deleted=m.applySyncDeleted(merged.data,{posts:['existing']});
 assert.ok(!deleted.posts.some(p=>p.id==='existing'));
 const roundtrip=m.parseAppData(JSON.parse(JSON.stringify({...base,posts:[{...generated[2],mediaUrls:[photo]}]})),'2.0.0');

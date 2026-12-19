@@ -9,13 +9,8 @@ export type SourceType = 'painting' | 'service' | 'offer';
 
 export type FunnelStage = 'attraction' | 'retention' | 'trust' | 'conversion';
 
-export type PostStatus =
-  | 'idea'
-  | 'prompt-ready'
-  | 'text-ready'
-  | 'visual-ready'
-  | 'scheduled'
-  | 'published';
+import type { PostStatus } from './postStatus';
+export type { PostStatus } from './postStatus';
 
 export type ContentSeries =
   | 'interior-sketch-mistakes'
@@ -57,7 +52,7 @@ export interface Post {
   cta: string;
   seoKeys: string[];
   lsiKeys: string[];
-  hashtags: string[]; // exactly 5
+  hashtags: string[]; // up to 5
   promptForAI?: string;
   aiResponse?: string;
   status: PostStatus;

@@ -1,8 +1,8 @@
 import type { AppData, MonthlyPlan, Post, PostStatus } from '../types';
 import { addCalendarDays, formatDateLocal, isCalendarDate, isClockTime, weekStart } from './date';
 
-export const POST_STATUSES: readonly PostStatus[] = ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'];
-export const needsSchedule = (status: PostStatus) => status === 'scheduled' || status === 'published';
+import { needsSchedule } from '../types/postStatus';
+export { POST_STATUSES, needsSchedule } from '../types/postStatus';
 export const hasSchedule = (post: Pick<Post,'date'|'time'>) => isCalendarDate(post.date) && isClockTime(post.time);
 export const postScheduleLabel = (post: Pick<Post,'date'|'time'>) => isCalendarDate(post.date)
   ? `${post.date.split('-').reverse().join('.')} · ${isClockTime(post.time) ? post.time : 'Без времени'}`

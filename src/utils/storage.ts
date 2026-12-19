@@ -77,7 +77,7 @@ export const importFromJSON = (file: File): Promise<AppData> => {
       try {
         const text = event.target?.result as string;
         const data = JSON.parse(text) as unknown;
-        resolve(parseAppData(data, STORAGE_VERSION));
+        resolve(parseAppData(data, STORAGE_VERSION,true));
       } catch (error) {
         logger.error('Failed to import JSON:', error);
         reject(new Error('Invalid JSON file'));

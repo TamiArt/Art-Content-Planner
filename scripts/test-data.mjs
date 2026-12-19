@@ -61,6 +61,7 @@ try {
     ideas: [{ ...legacyData.ideas[0], images: [image] }],
   }, '2.0.0');
   assert.deepEqual(parsed.ideas[0].images, [image], 'validation must preserve idea attachments');
+  assert.throws(()=>parseAppData({...legacyData,ideas:[legacyData.ideas[0],legacyData.ideas[0]]},'2.0.0',true),/unique/);
   assert.throws(
     () => parseAppData({ ...legacyData, version: '2.0.0', ideas: [{ ...legacyData.ideas[0], images: [42] }] }, '2.0.0'),
     /expected string array/,

@@ -8,6 +8,8 @@ from playwright.sync_api import sync_playwright, expect
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8AARGDiPwMAHfAD/aAzCYkAAAAASUVORK5CYII=")
 
+WEB_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGPUSj7JwMDAwMDAxAADABepAVrKDCQXAAAAAElFTkSuQmCC")
+
 def run(browser, origin):
     ctx=browser.new_context(viewport={"width":1440,"height":1000})
     page=ctx.new_page()
@@ -107,13 +109,30 @@ def run(browser, origin):
     panel.locator("input[type=time]").fill("18:30")
     panel.get_by_role("button",name="Сохранить",exact=True).click()
     wait_saved(lambda d: d["posts"][0]["date"]=="2027-01-05" and d["posts"][0]["status"]=="scheduled")
-    # The editor attaches a raster file and stores the existing canonical post.
+    # MCP upload -> decoded editor preview -> separate authenticated browser -> MCP read.
+    upload={"target_type":"post","target_id":post_id,"mime_type":"image/png","image_base64":base64.b64encode(PNG).decode(),"idempotency_key":"browser-upload-stage-34"}
+    upload_result=mcp("upload_image",upload)
+    retry=mcp("upload_image",upload)
+    assert retry["duplicate"] and retry["revision"]==upload_result["revision"]
     page.goto(origin+"/posts/"+post_id)
     expect(page.locator("#ai-response")).to_have_value("Concurrent caption")
-    page.locator("#post-media-file").set_input_files({"name":"sample.png","mimeType":"image/png","buffer":PNG})
-    expect(page.get_by_role("button",name="Удалить изображение 1")).to_be_visible()
+    preview=page.get_by_alt_text("Визуал 1",exact=True)
+    expect(preview).to_be_visible()
+    expect(preview).to_have_js_property("naturalWidth",2)
+    separate=browser.new_context(viewport={"width":1280,"height":900})
+    assert separate.request.post(origin+"/api/auth/login",data={"email":"planner-browser@example.invalid","password":"synthetic-browser-password"}).ok
+    fresh=separate.new_page()
+    fresh.route("**/*",lambda route: route.continue_() if route.request.url.startswith(origin) or route.request.url.startswith("data:") else route.abort())
+    fresh.goto(origin+"/posts/"+post_id)
+    expect(fresh.get_by_alt_text("Визуал 1",exact=True)).to_have_js_property("naturalWidth",2)
+    separate.close()
+    assert mcp("get_post",{"post_id":post_id})["post"]["mediaUrls"]==["data:image/png;base64,"+upload["image_base64"]]
+    # Browser file input follows the same policy and attaches to the same Post ID.
+    page.locator("#post-media-file").set_input_files({"name":"sample.png","mimeType":"image/png","buffer":WEB_PNG})
+    expect(page.get_by_role("button",name="Удалить изображение 2")).to_be_visible()
     page.get_by_role("button",name="Сохранить",exact=True).click()
-    wait_saved(lambda d: bool(d["posts"][0].get("mediaUrls")))
+    wait_saved(lambda d: len(d["posts"][0].get("mediaUrls",[]))==2)
+    assert len(mcp("get_post",{"post_id":post_id})["post"]["mediaUrls"])==2
     # Month view, week navigation, transfer to a different day without duplication.
     page.goto(origin+"/calendar?date=2027-01-05")
     expect(page.locator('[data-date="2027-01-05"]').locator(f'[data-post-id="{post_id}"]')).to_be_visible()

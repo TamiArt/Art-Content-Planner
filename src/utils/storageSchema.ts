@@ -17,7 +17,6 @@ import type {
   Platform,
   Post,
   PostAnalytics,
-  PostStatus,
   Rubric,
   SEOCluster,
   Service,
@@ -27,10 +26,11 @@ import type {
 import { DEFAULT_CONTENT_BALANCE, DEFAULT_RUBRICS, DEFAULT_SEO_CLUSTERS, DEFAULT_SETTINGS } from '../types';
 import { migrateAppData } from '../data/migrations/migrateAppData';
 
-import { PLATFORMS, FORMATS } from '../types/platforms';
+import { PLATFORMS, FORMATS, formatsFor, isPlatformFormat } from '../types/platforms';
 const CONTENT_GOALS = ['reach', 'engagement', 'trust', 'lead', 'sale'] as const satisfies readonly ContentGoal[];
 const FUNNEL_STAGES = ['attraction', 'retention', 'trust', 'conversion'] as const satisfies readonly FunnelStage[];
-const POST_STATUSES = ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'] as const satisfies readonly PostStatus[];
+import { POST_STATUSES } from '../types/postStatus';
+import { assertUniqueRecords } from './recordPolicy';
 const CONTENT_SERIES = [
   'interior-sketch-mistakes',
   'painting-in-interior',
@@ -160,12 +160,14 @@ const parseAnalytics = (value: unknown): PostAnalytics | undefined => {
 const parsePost = (value: unknown): Post => {
   if (!isRecord(value)) throw new Error('Invalid post: expected object');
 
+  const platform = readEnum(value, 'platform', PLATFORMS, 'Instagram');
+  const format = readEnum(value, 'format', FORMATS, formatsFor(platform)[0]);
   return {
     id: readString(value, 'id'),
     date: readString(value, 'date'),
     time: readString(value, 'time'),
-    platform: readEnum(value, 'platform', PLATFORMS, 'Instagram'),
-    format: readEnum(value, 'format', FORMATS, 'Instagram Post'),
+    platform,
+    format: isPlatformFormat(platform,format) ? format : formatsFor(platform)[0],
     goal: readEnum(value, 'goal', CONTENT_GOALS, 'reach'),
     funnelStage: readEnum(value, 'funnelStage', FUNNEL_STAGES, 'attraction'),
     mainMetric: readString(value, 'mainMetric', 'views'),
@@ -207,6 +209,8 @@ const parsePost = (value: unknown): Post => {
 
 const parseIdea = (value: unknown): Idea => {
   if (!isRecord(value)) throw new Error('Invalid idea: expected object');
+  const platform=value.platform===undefined?(value.format===undefined?undefined:'Instagram'):readEnum(value,'platform',PLATFORMS,'Instagram');
+  const format=value.format===undefined?undefined:readEnum(value,'format',FORMATS,'Instagram Post');
   return {
     id: readString(value, 'id'),
     createdAt: readString(value, 'createdAt'),
@@ -214,8 +218,8 @@ const parseIdea = (value: unknown): Idea => {
     description: readString(value, 'description'),
     tags: readStringArray(value, 'tags'),
     images: readStringArray(value, 'images'),
-    platform: value.platform === undefined ? undefined : readEnum(value, 'platform', PLATFORMS, 'Instagram'),
-    format: value.format === undefined ? undefined : readEnum(value, 'format', FORMATS, 'Instagram Post'),
+    platform,
+    format: platform&&(format!==undefined)?(isPlatformFormat(platform,format)?format:formatsFor(platform)[0]):undefined,
     goal: value.goal === undefined ? undefined : readEnum(value, 'goal', CONTENT_GOALS, 'reach'),
     plannedDate: readOptionalString(value, 'plannedDate'),
     plannedTime: readOptionalString(value, 'plannedTime'),
@@ -415,13 +419,14 @@ const parseContentBalance = (value: unknown): ContentBalanceMatrix => {
   };
 };
 
-export const parseAppData = (value: unknown, storageVersion: string): AppData => {
+export const parseAppData = (value: unknown, storageVersion: string, strictImport=false): AppData => {
   const migratedValue = migrateAppData(value, storageVersion);
 
   if (migratedValue.settings === undefined && migratedValue.posts === undefined) {
     throw new Error('Invalid app data: not an Art Content Planner export');
   }
 
+  if(strictImport){for(const key of ['posts','ideas','monthlyPlans'])assertUniqueRecords(migratedValue[key]??[],key);}
   return {
     version: storageVersion,
     settings: parseSettings(migratedValue.settings),

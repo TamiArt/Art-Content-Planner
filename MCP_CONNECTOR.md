@@ -10,24 +10,39 @@
 - Writes: update the existing `user_data` snapshot using revision compare-and-swap. Other collections and `__syncDeleted` tombstones are preserved.
 - No external AI API is called by the MCP server.
 
-## Available tools
+## Available tools (17 in feature branch; production release after owner merge)
 
 | Tool | Operation |
 |---|---|
 | `get_profile` | Stable identity of the connected account for multi-account recognition in ChatGPT |
 | `get_planner_overview` | Counts of posts, ideas, paintings, services, offers and campaigns |
-| `list_posts` | Read posts; filter by status, platform and date range |
-| `create_post` | Create a draft or calendar entry; attach up to three validated HTTPS image references or uploaded raster images |
+| `list_posts` | Read posts; filter by status, platform, date range, search query; offset/limit |
+| `get_post` | Read one canonical post by ID, including text, images and revision |
+| `list_monthly_plans` | Read monthly plans and canonical post IDs; month, offset/limit |
+| `create_post` | Create a draft or calendar entry; attach up to three validated HTTPS image references (upload raster separately) |
 | `create_monthly_plan` | Save an approved month (up to 100 entries) atomically; return canonical post IDs, skip occupied slots, require idempotency key and write scope |
 | `update_post` | Update supported fields and image references on an existing post |
-| `list_ideas` | Read the Idea Bank |
+| `list_ideas` | Search/filter ideas by platform and conversion state; offset/limit |
+| `get_idea` | Read an idea by ID and revision |
 | `create_idea` | Save an idea |
+| `update_idea` | Edit an existing idea by ID |
+| `convert_idea_to_post` | Convert once, or schedule/open its existing linked publication |
 | `list_paintings` | Read portfolio paintings |
 | `list_services` | Read configured artist services |
 | `list_campaigns` | Read campaigns; optionally filter by status |
 | `upload_image` | Upload and attach a small PNG/JPEG/WebP/GIF image directly to an existing post or idea |
 
-A post created with a date is assigned the `scheduled` status unless another allowed status is supplied. No date creates an unscheduled draft. Calendar entries are the same records as posts; there is no second calendar store.
+A post created with a date is assigned the `scheduled` status unless another allowed status is supplied. No date creates an unscheduled draft. Updating a draft date does not silently promote its status; clearing a scheduled date returns it to text-ready. Scheduled/published records require valid dates. Calendar entries are the same records as posts; there is no second calendar store.
+
+## Safe reads, writes and media
+
+- Fetch the canonical ID via `list_posts` or `list_ideas` (offset starts at 0, limit 1–100), then `get_post` / `get_idea`. List results retain their array shape.
+- Use a stable caller-generated `idempotency_key` (8–128 chars) for each write; after a network failure retry exactly the same arguments. Reusing a key for different input is rejected. Identical `create_post` / `create_idea` requests without a key are deduplicated by fingerprint; use a distinct explicit key for intentional separate records.
+- `update_post`, `update_idea`, `convert_idea_to_post` support optional `expected_revision` from a fresh read. Stale edits fail; refresh and review before submitting a new operation. Replays return current canonical records rather than stored copies, never recreate deleted records. Uploads also deduplicate identical bytes on that record.
+- The server owns the durable idempotency journal; web imports cannot overwrite it. No automatic eviction; at 10,000 keys or the snapshot size limit, new journaled writes fail safely. Previously evicted legacy keys cannot be recovered.
+- Add images via `upload_image` with target_type, target_id, mime_type and raw canonical Base64 (not a data URL). PNG/JPEG/GIF/WebP only, structural container validation; 180 KiB/image, 512 KiB total account inline media, max 3/record, 4096 px per side and 8 megapixels; GIF has additional frame/pixel limits. APNG and animated WebP are rejected. Browser uploads additionally decode the image. The server does not download external URLs or fully decode raster pixels. Existing legacy attachments are retained; limits apply to new additions.
+- Use a public non-IP HTTPS reference or upload actual bytes; do not pass private chat attachment/sandbox URLs. The same stored attachments are shown in the editor and read through MCP. No automatic forwarding of chat attachments.
+- No new D1 schema, external AI service or required subscription.
 
 ## Connect Gemini CLI
 
@@ -60,7 +75,7 @@ Never commit tokens to a repository or share them in screenshots. Revoke a lost 
 A command being accepted is not proof that the server is connected. For each client, record all of the following:
 
 1. The client reports the server as connected (not merely configured).
-2. Tool discovery returns all eleven tools listed above.
+2. Tool discovery returns all tools advertised by the deployed version (17 after this feature release).
 3. A read call to `get_planner_overview` returns the expected account's counts.
 4. A read call to `list_posts` returns only that account's records.
 5. In a dedicated test account or with a clearly labelled temporary draft, call `create_post`; confirm the same post ID appears in the web editor and in a second MCP read.
@@ -76,7 +91,7 @@ Do not perform write smoke tests against important production content. The serve
 | Gemini CLI | Yes; remote HTTP + Bearer header | Pending a test in the user's CLI |
 | Claude Code | Yes; remote HTTP + Bearer header | Pending a test in the user's CLI |
 | Manus | Remote URL supported; auth header not established by the published setup guide | Blocked pending confirmation of a supported secure auth mechanism |
-| ChatGPT | Custom MCP setup exists for eligible workspaces | OAuth deployed and protocol-tested; real ChatGPT UI connection still pending. Check workspace eligibility in the product UI. |
+| ChatGPT | Custom MCP setup exists for eligible workspaces | Owner confirmed OAuth login and visibility of a draft created from ChatGPT on 2026-12-19; recheck after feature release. |
 
 ## Connect Manus
 
@@ -127,7 +142,7 @@ Send `create_monthly_plan` only after the user approves the content/schedule. Ar
 
 ## Deploy and migrate
 
-The stages 5–6 workflow deploys only after the owner merges to main (coordinated frontend/Worker release); feature-branch deploy is skipped intentionally. Use GitHub Actions; it runs the quality suite, verifies the exact ART account, Worker and D1 identity, deploys the pinned Wrangler configuration and rechecks binding and public OAuth discovery. Both repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are configured. **Deployment gate status (2026-12-19):** [CI #216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840) quality and repeated deployment job passed after the owner granted D1 Read. The earlier HTTP 401 / Cloudflare 10000 blocker is resolved. The exact ART D1 binding was verified before and after deployment; public health, OAuth discovery, PKCE metadata and anonymous MCP 401 passed. Cloudflare independently confirms Worker version `7b61977d-9a09-498f-b569-741963ab52ab` active at 100% traffic. Retain Workers Scripts Edit and D1 Read (no D1 Edit needed). Do not weaken the gate or disclose secret values.
+The stages 3–6 workflow deploys only after the owner merges to main (coordinated frontend/Worker release); feature-branch deploy is skipped intentionally. Use GitHub Actions; it runs the quality suite, verifies the exact ART account, Worker and D1 identity, deploys the pinned Wrangler configuration and rechecks binding and public OAuth discovery. Both repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are configured. **Deployment gate status (2026-12-19):** [CI #216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840) quality and repeated deployment job passed after the owner granted D1 Read. The earlier HTTP 401 / Cloudflare 10000 blocker is resolved. The exact ART D1 binding was verified before and after deployment; public health, OAuth discovery, PKCE metadata and anonymous MCP 401 passed. Cloudflare independently confirms Worker version `7b61977d-9a09-498f-b569-741963ab52ab` active at 100% traffic. Retain Workers Scripts Edit and D1 Read (no D1 Edit needed). Do not weaken the gate or disclose secret values.
 
 The verified migration ledger contains `0001_initial.sql`, `0002_mcp_tokens.sql` and `0003_mcp_oauth.sql`. Do not reapply them. Before every D1 operation re-verify Worker `art-content-planner-api`, binding `DB`, D1 name `art-content-planner-db` and UUID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. Do not list, open, inspect or use other projects. If verification fails, stop. A code rollback does not roll back D1 data.
 
@@ -138,7 +153,7 @@ The verified migration ledger contains `0001_initial.sql`, `0002_mcp_tokens.sql`
 - Instagram publishing is not implemented. MCP creates and edits planner records only.
 - OAuth and D1 migration are deployed and live-tested at protocol level. Actual client sign-in and tool access still require a supported client/workspace.
 - Manus supports custom remote MCP URLs; Bearer-header configuration and end-to-end connection still require verification.
-- Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot. Idempotency keys make retries of create operations safe after uncertain responses.
+- Tool writes can return a revision conflict if the app or another client updates the snapshot concurrently. Refresh and retry; never overwrite the newer snapshot. Idempotency keys make retries of writes safe after uncertain responses (see limits above).
 - The server does not expose delete tools.
 
 ## Security

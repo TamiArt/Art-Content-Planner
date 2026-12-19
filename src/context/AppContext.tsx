@@ -4,6 +4,7 @@ import { loadAppData, saveAppData, exportToJSON, importFromJSON, getDefaultAppDa
 import { mergeAppData } from '../utils/mergeAppData';
 import { reconcileSnapshots, type ConflictChoice } from '../utils/syncReconcile';
 import { commitMonthlyPlan } from '../utils/planner';
+import { convertIdeaToPost, type IdeaPostIntent } from '../utils/ideaConversion';
 import { readPendingSync, writePendingSync, clearPendingSync } from '../utils/pendingSync';
 import {
   applySyncDeleted,
@@ -41,6 +42,7 @@ interface AppContextValue {
   deletePost: (id: string) => void;
   deletePosts: (ids: string[]) => void;
   addIdea: (idea: Idea) => void;
+  convertIdea: (id:string,intent:IdeaPostIntent)=>Post;
   updateIdea: (id: string, updates: Partial<Idea>) => void;
   deleteIdea: (id: string) => void;
   addPainting: (painting: Painting) => void;
@@ -303,11 +305,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateData = (updates: Partial<AppData>) => setData((current) => store({ ...current, ...updates }));
 
-  const addPost = (post: Post) => setData((current) => store({ ...current, posts: [...current.posts, post] }));
-  const addPosts = (posts: Post[]) => setData((current) => store({ ...current, posts: [...current.posts, ...posts] }));
+  const addPosts = (posts: Post[]) => setData(current=>{
+    const known=new Set(current.posts.map(p=>p.id));
+    const additions=posts.filter(p=>{if(known.has(p.id))return false;known.add(p.id);return true;});
+    return additions.length?store({...current,posts:[...current.posts,...additions]}):current;
+  });
+  const addPost = (post:Post)=>addPosts([post]);
+  const convertIdea=(id:string,intent:IdeaPostIntent)=>{
+    const converted=convertIdeaToPost(latestData.current,id,intent);
+    if(converted.data!==latestData.current)setData(current=>store(convertIdeaToPost(current,id,intent).data));
+    return converted.post;
+  };
   const updatePost = (id: string, updates: Partial<Post>) => setData((current) => store({
     ...current,
-    posts: current.posts.map((post) => (post.id === id ? { ...post, ...updates } : post)),
+    posts: current.posts.map((post) => (post.id === id ? { ...post, ...updates, id:post.id } : post)),
   }));
   const deletePost = (id: string) => {
     rememberDeleted('posts', [id]);
@@ -321,7 +332,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addIdea = (idea: Idea) => setData((current) => store({ ...current, ideas: [...current.ideas, idea] }));
   const updateIdea = (id: string, updates: Partial<Idea>) => setData((current) => store({
     ...current,
-    ideas: current.ideas.map((idea) => (idea.id === id ? { ...idea, ...updates } : idea)),
+    ideas: current.ideas.map((idea) => (idea.id === id ? { ...idea, ...updates, id:idea.id, convertedToPostId:idea.convertedToPostId } : idea)),
   }));
   const deleteIdea = (id: string) => {
     rememberDeleted('ideas', [id]);
@@ -411,6 +422,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       deletePost,
       deletePosts,
       addIdea,
+      convertIdea,
       updateIdea,
       deleteIdea,
       addPainting,
