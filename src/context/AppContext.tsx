@@ -2,7 +2,9 @@ import React, { createContext, useContext, useState, useEffect, useRef, ReactNod
 import type { AppData, Post, Idea, Painting, Service, Offer, MonthlyPlan } from '../types';
 import { loadAppData, saveAppData, exportToJSON, importFromJSON, getDefaultAppData } from '../utils/storage';
 import { mergeAppData } from '../utils/mergeAppData';
-import { mergeSyncConflict } from '../utils/syncConflict';
+import { reconcileSnapshots, type ConflictChoice } from '../utils/syncReconcile';
+import { commitMonthlyPlan } from '../utils/planner';
+import { readPendingSync, writePendingSync, clearPendingSync } from '../utils/pendingSync';
 import {
   applySyncDeleted,
   clearSyncDeleted,
@@ -24,6 +26,10 @@ interface AppContextValue {
   backendAvailable: boolean | null;
   localMode: boolean;
   syncStatus: 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+  syncConflict: string[];
+  syncNotice: string;
+  retrySync: () => void;
+  resolveSyncConflict: (choice: ConflictChoice) => void;
   continueLocally: () => void;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
@@ -47,6 +53,7 @@ interface AppContextValue {
   updateOffer: (id: string, updates: Partial<Offer>) => void;
   deleteOffer: (id: string) => void;
   addMonthlyPlan: (plan: MonthlyPlan) => void;
+  approveMonthlyPlan: (plan: MonthlyPlan, posts: Post[]) => void;
   exportData: () => void;
   previewImport: (file: File) => Promise<AppData>;
   replaceData: (imported: AppData) => void;
@@ -69,6 +76,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const localChangeId = useRef(0);
   const syncedChangeId = useRef(0);
   const deletedRef = useRef<SyncDeleted>(loadSyncDeleted());
+  const baseRef = useRef<AppData|null>(null);
+  const [syncAttempt,setSyncAttempt] = useState(0);
+  const [syncNotice,setSyncNotice] = useState('');
+  const [syncConflict,setSyncConflict] = useState<string[]>([]);
+  const conflictRef = useRef<{remote:AppData; revision:number; deleted:SyncDeleted}|null>(null);
+  const generation = useRef(0);
+  const rebaseAttempts=useRef(0);
+  const inFlight=useRef(false);
+  const queued=useRef(false);
+  const latestData=useRef(data);
+  latestData.current=data;
+  const retrySync = () => {rebaseAttempts.current=0;setSyncAttempt(n=>n+1);};
+  const resetSyncSession=()=>{generation.current++;baseRef.current=null;conflictRef.current=null;setSyncConflict([]);setSyncNotice('');inFlight.current=false;queued.current=false;skipNextSave.current=false;rebaseAttempts.current=0;};
+
 
   const persistDeleted = (deleted: SyncDeleted) => {
     deletedRef.current = deleted;
@@ -94,127 +115,147 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   useEffect(() => {
-    if (!user || !syncReady.current) return;
-    if (skipNextSave.current) {
-      skipNextSave.current = false;
-      return;
+    if (!user || !syncReady.current || !baseRef.current) return;
+    if (skipNextSave.current) {skipNextSave.current=false;return;}
+    const changeId=++localChangeId.current;
+    const accountGeneration=generation.current;
+    const accountId=user.id;
+    const active=()=>generation.current===accountGeneration;
+    // Preserve the pending edit across reloads, including the baseline needed for conflict resolution.
+    if(!writePendingSync(accountId,{base:baseRef.current,local:data,deleted:deletedRef.current})){
+      setSyncStatus('error');return;
     }
-
-    const changeId = ++localChangeId.current;
-    setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
-
-    const timer = window.setTimeout(async () => {
+    if(conflictRef.current){setSyncStatus('error');return;}
+    setSyncStatus(navigator.onLine?'syncing':'offline');
+    if(!navigator.onLine)return;
+    const timer=window.setTimeout(async()=>{
+      if(!active())return;
+      if(inFlight.current){queued.current=true;return;}
+      inFlight.current=true;
+      const baseline=baseRef.current!;
       try {
-        const result = await syncApi.save(toSyncData(data, deletedRef.current), revision.current);
-        revision.current = result.revision;
-        if (changeId === localChangeId.current) {
-          syncedChangeId.current = changeId;
-          setSyncStatus('synced');
+        const result=await syncApi.save(toSyncData(data,deletedRef.current),revision.current);
+        if(!active())return;
+        revision.current=result.revision;baseRef.current=data;rebaseAttempts.current=0;
+        if(changeId===localChangeId.current){
+          syncedChangeId.current=changeId;clearPendingSync(accountId);setSyncStatus('synced');
+        }else{
+          writePendingSync(accountId,{base:data,local:latestData.current,deleted:deletedRef.current});
         }
-      } catch (error) {
-        if ((error as { status?: number }).status !== 409) {
-          setSyncStatus(navigator.onLine ? 'error' : 'offline');
-          return;
-        }
-
-        try {
-          const remote = await syncApi.load();
-          revision.current = remote.revision;
-          if (changeId !== localChangeId.current) return;
-
-          let remoteData: AppData | null = null;
-          let mergedDeleted = deletedRef.current;
-          if (remote.data) {
-            const parsed = fromSyncData(remote.data);
-            remoteData = parsed.data;
-            mergedDeleted = mergeSyncDeleted(deletedRef.current, parsed.deleted);
+      } catch(error) {
+        if(!active())return;
+        if((error as ApiError).status!==409){setSyncStatus(navigator.onLine?'error':'offline');return;}
+        try{
+          if(++rebaseAttempts.current>3){setSyncStatus('error');return;}
+          const remote=await syncApi.load();
+          if(!active()||changeId!==localChangeId.current)return;
+          if(!remote.data)throw new Error('Remote snapshot missing');
+          const parsed=fromSyncData(remote.data);
+          const mergedDeleted=mergeSyncDeleted(deletedRef.current,parsed.deleted);
+          const result=reconcileSnapshots(baseline,data,parsed.data);
+          if(result.skippedGeneratedSlots)setSyncNotice(`Пропущены занятые слоты месячного плана: ${result.skippedGeneratedSlots}. Существующие записи сохранены.`);
+          if(result.conflicts.length){
+            conflictRef.current={remote:parsed.data,revision:remote.revision,deleted:mergedDeleted};
+            setSyncConflict(result.conflicts);setSyncStatus('error');return;
           }
-
-          persistDeleted(mergedDeleted);
-          const merged = applySyncDeleted(mergeSyncConflict(remoteData, data), mergedDeleted);
-          const saved = await syncApi.save(toSyncData(merged, mergedDeleted), remote.revision);
-          revision.current = saved.revision;
-
-          if (changeId !== localChangeId.current) return;
-          syncedChangeId.current = changeId;
-          skipNextSave.current = true;
-          setData(merged);
-          saveAppData(merged);
-          setSyncStatus('synced');
-        } catch {
-          setSyncStatus(navigator.onLine ? 'error' : 'offline');
-        }
+          // Rebase the local changes on the current remote snapshot, then save by CAS.
+          // The next render serializes the fresh merged snapshot; no stale second PUT.
+          const merged=applySyncDeleted(result.data,mergedDeleted);
+          persistDeleted(mergedDeleted);revision.current=remote.revision;baseRef.current=parsed.data;
+          writePendingSync(accountId,{base:parsed.data,local:merged,deleted:mergedDeleted});
+          setData(merged);saveAppData(merged);
+        }catch{if(active())setSyncStatus(navigator.onLine?'error':'offline');}
+      } finally {
+        if(active()){inFlight.current=false;if(queued.current){queued.current=false;setSyncAttempt(n=>n+1);}}
       }
-    }, 700);
+    },700);
+    return()=>window.clearTimeout(timer);
+  },[data,user,syncAttempt]);
 
-    return () => window.clearTimeout(timer);
-  }, [data, user]);
-
-  useEffect(() => {
-    if (!user) return;
-
-    const refresh = async () => {
-      if (!navigator.onLine) return setSyncStatus('offline');
-      if (localChangeId.current !== syncedChangeId.current) return;
-
-      try {
-        const remote = await syncApi.load();
-        if (remote.data && remote.revision > revision.current) {
-          const parsed = fromSyncData(remote.data);
-          const mergedDeleted = mergeSyncDeleted(deletedRef.current, parsed.deleted);
-          const nextData = applySyncDeleted(parsed.data, mergedDeleted);
-          persistDeleted(mergedDeleted);
-          revision.current = remote.revision;
-          skipNextSave.current = true;
-          setData(nextData);
-          saveAppData(nextData);
+  useEffect(()=>{
+    if(!user)return;
+    const accountGeneration=generation.current;
+    let refreshing=false;
+    const refresh=async()=>{
+      if(!navigator.onLine)return setSyncStatus('offline');
+      if(refreshing||inFlight.current||conflictRef.current||localChangeId.current!==syncedChangeId.current)return;
+      refreshing=true;
+      const startRevision=revision.current;
+      const startChange=localChangeId.current;
+      const startData=latestData.current;
+      try{
+        const remote=await syncApi.load();
+        if(generation.current!==accountGeneration||startChange!==localChangeId.current||startRevision!==revision.current||startData!==latestData.current||inFlight.current)return;
+        if(remote.data&&remote.revision>startRevision){
+          const parsed=fromSyncData(remote.data);
+          const mergedDeleted=mergeSyncDeleted(deletedRef.current,parsed.deleted);
+          const next=applySyncDeleted(parsed.data,mergedDeleted);
+          persistDeleted(mergedDeleted);revision.current=remote.revision;baseRef.current=next;
+          skipNextSave.current=true;setData(next);saveAppData(next);
         }
         setSyncStatus('synced');
-      } catch {
-        setSyncStatus('error');
-      }
+      }catch{if(generation.current===accountGeneration)setSyncStatus('error');}
+      finally{refreshing=false;}
     };
+    const interval=window.setInterval(()=>void refresh(),15000);
+    const onFocus=()=>void refresh();
+    const onOnline=()=>{if(localChangeId.current!==syncedChangeId.current)retrySync();else void refresh();};
+    window.addEventListener('focus',onFocus);window.addEventListener('online',onOnline);
+    return()=>{window.clearInterval(interval);window.removeEventListener('focus',onFocus);window.removeEventListener('online',onOnline);};
+  },[user]);
 
-    const interval = window.setInterval(() => void refresh(), 15_000);
-    const onFocus = () => void refresh();
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('online', onFocus);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('online', onFocus);
-    };
-  }, [user]);
+  const resolveSyncConflict=(choice:ConflictChoice)=>{
+    const conflict=conflictRef.current;
+    if(!conflict||!baseRef.current||!user)return;
+    const merged=applySyncDeleted(reconcileSnapshots(baseRef.current,latestData.current,conflict.remote,choice).data,conflict.deleted);
+    persistDeleted(conflict.deleted);baseRef.current=conflict.remote;revision.current=conflict.revision;
+    conflictRef.current=null;setSyncConflict([]);rebaseAttempts.current=0;
+    writePendingSync(user.id,{base:conflict.remote,local:merged,deleted:conflict.deleted});
+    setData(merged);saveAppData(merged);
+  };
 
   const connectAccount = async (activeUser: AccountUser, localData: AppData) => {
     setAuthLoading(true);
-    const remote = await syncApi.load();
-    revision.current = remote.revision;
-    localChangeId.current = 0;
-    syncedChangeId.current = 0;
-
-    if (remote.data) {
-      const parsed = fromSyncData(remote.data);
-      persistDeleted(parsed.deleted);
-      skipNextSave.current = true;
-      setData(parsed.data);
-      saveAppData(parsed.data);
-    } else {
-      const local = applySyncDeleted(localData, deletedRef.current);
-      const saved = await syncApi.save(toSyncData(local, deletedRef.current), 0);
-      revision.current = saved.revision;
-      setData(local);
-    }
-
-    setUser(activeUser);
-    setBackendAvailable(true);
-    setLocalMode(false);
-    syncReady.current = true;
-    setSyncStatus('synced');
-    setAuthLoading(false);
+    resetSyncSession();
+    try {
+      const remote=await syncApi.load();
+      revision.current=remote.revision;localChangeId.current=0;syncedChangeId.current=0;
+      if(remote.data){
+        const parsed=fromSyncData(remote.data);
+        const pending=readPendingSync(activeUser.id);
+        baseRef.current=parsed.data;
+        persistDeleted(parsed.deleted);
+        if(pending){
+          const mergedDeleted=mergeSyncDeleted(parsed.deleted,pending.deleted);
+          const result=reconcileSnapshots(pending.base,pending.local,parsed.data);
+          if(result.skippedGeneratedSlots)setSyncNotice(`Пропущены занятые слоты месячного плана: ${result.skippedGeneratedSlots}.`);
+          if(result.conflicts.length){
+            baseRef.current=pending.base;
+            conflictRef.current={remote:parsed.data,revision:remote.revision,deleted:mergedDeleted};
+            setSyncConflict(result.conflicts);
+            persistDeleted(pending.deleted);setData(pending.local);saveAppData(pending.local);
+            setSyncStatus('error');
+          }else{
+            const merged=applySyncDeleted(result.data,mergedDeleted);
+            persistDeleted(mergedDeleted);setData(merged);saveAppData(merged);setSyncStatus('syncing');
+          }
+        }else{
+          skipNextSave.current=true;setData(parsed.data);saveAppData(parsed.data);setSyncStatus('synced');
+        }
+      }else{
+        const owner=localStorage.getItem('art-content-planner-cache-owner');
+        const local=owner && owner!==String(activeUser.id) ? getDefaultAppData() : applySyncDeleted(localData,deletedRef.current);
+        if(owner && owner!==String(activeUser.id))persistDeleted({});
+        const saved=await syncApi.save(toSyncData(local,deletedRef.current),0);
+        revision.current=saved.revision;baseRef.current=local;skipNextSave.current=true;setData(local);setSyncStatus('synced');
+      }
+      localStorage.setItem('art-content-planner-cache-owner',String(activeUser.id));
+      setUser(activeUser);setBackendAvailable(true);setLocalMode(false);syncReady.current=true;
+    } finally {setAuthLoading(false);}
   };
 
   const continueLocally = () => {
+    resetSyncSession();
     syncReady.current = false;
     revision.current = 0;
     localChangeId.current = 0;
@@ -237,13 +278,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const logout = async () => {
+    if(user && (inFlight.current || localChangeId.current!==syncedChangeId.current) && !window.confirm('Есть несинхронизированные изменения. Они останутся в локальной очереди этого аккаунта. Выйти?'))return;
     await authApi.logout();
+    resetSyncSession();
     syncReady.current = false;
     revision.current = 0;
     localChangeId.current = 0;
     syncedChangeId.current = 0;
     deletedRef.current = {};
     clearSyncDeleted();
+    localStorage.removeItem('art-content-planner-cache-owner');
     setUser(null);
     setSyncStatus('idle');
     const empty = getDefaultAppData();
@@ -266,12 +310,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }));
   const deletePost = (id: string) => {
     rememberDeleted('posts', [id]);
-    setData((current) => store({ ...current, posts: current.posts.filter((post) => post.id !== id) }));
+    setData((current) => store(applySyncDeleted(current,deletedRef.current)));
   };
   const deletePosts = (ids: string[]) => {
     rememberDeleted('posts', ids);
-    const deleted = new Set(ids);
-    setData((current) => store({ ...current, posts: current.posts.filter((post) => !deleted.has(post.id)) }));
+    setData((current) => store(applySyncDeleted(current,deletedRef.current)));
   };
 
   const addIdea = (idea: Idea) => setData((current) => store({ ...current, ideas: [...current.ideas, idea] }));
@@ -315,6 +358,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const addMonthlyPlan = (plan: MonthlyPlan) => setData((current) => store({ ...current, monthlyPlans: [...current.monthlyPlans, plan] }));
+  const approveMonthlyPlan = (plan: MonthlyPlan, posts:Post[]) => setData(current=>{const next=commitMonthlyPlan(current,plan,posts);return next===current?current:store(next);});
 
   const exportData = () => exportToJSON(data);
   const previewImport = (file: File) => importFromJSON(file);
@@ -351,6 +395,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       backendAvailable,
       localMode,
       syncStatus,
+      syncConflict,
+      syncNotice,
+      retrySync,
+      resolveSyncConflict,
       continueLocally,
       login,
       register,
@@ -374,6 +422,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updateOffer,
       deleteOffer,
       addMonthlyPlan,
+      approveMonthlyPlan,
       exportData,
       previewImport,
       replaceData,

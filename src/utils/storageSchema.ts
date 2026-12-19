@@ -27,16 +27,7 @@ import type {
 import { DEFAULT_CONTENT_BALANCE, DEFAULT_RUBRICS, DEFAULT_SEO_CLUSTERS, DEFAULT_SETTINGS } from '../types';
 import { migrateAppData } from '../data/migrations/migrateAppData';
 
-const PLATFORMS = ['TikTok', 'Instagram'] as const satisfies readonly Platform[];
-const FORMATS = [
-  'TikTok Video',
-  'TikTok Slideshow',
-  'Instagram Reels',
-  'Instagram Carousel',
-  'Instagram Post',
-  'Instagram Stories',
-  'Instagram Highlights',
-] as const satisfies readonly Format[];
+import { PLATFORMS, FORMATS } from '../types/platforms';
 const CONTENT_GOALS = ['reach', 'engagement', 'trust', 'lead', 'sale'] as const satisfies readonly ContentGoal[];
 const FUNNEL_STAGES = ['attraction', 'retention', 'trust', 'conversion'] as const satisfies readonly FunnelStage[];
 const POST_STATUSES = ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'] as const satisfies readonly PostStatus[];
@@ -209,6 +200,7 @@ const parsePost = (value: unknown): Post => {
     onScreenTextKeywords: readStringArray(value, 'onScreenTextKeywords'),
     captionFirstLine: readOptionalString(value, 'captionFirstLine'),
     altText: readOptionalString(value, 'altText'),
+    mediaUrls: readStringArray(value, 'mediaUrls'),
     contentBalanceSlot: value.contentBalanceSlot === undefined ? undefined : readEnum(value, 'contentBalanceSlot', CONTENT_GOALS, 'reach'),
   };
 };

@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState, useRef } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Copy, Check, Layers, Trash2 } from 'lucide-react';
 
 import { useAppContext } from '../context/AppContext';
 import { buildPromptForPost, copyToClipboard } from '../utils/promptBuilder';
 import { calculateAnalytics } from '../utils/analytics';
-import { formatDateLocal } from '../utils/date';
+import { isCalendarDate, isClockTime } from '../utils/date';
+import { PLATFORMS, formatsFor, isPlatformFormat } from '../types/platforms';
+import { needsSchedule } from '../utils/planner';
+import PostMediaEditor from '../components/planner/PostMediaEditor';
 import { createFormatVariations } from '../utils/contentWorkflows';
 
 import type {
@@ -30,7 +33,7 @@ const parseCommaList = (value: string): string[] => {
 
 const createEmptyPost = (): Post => ({
   id: generateId(),
-  date: formatDateLocal(new Date()),
+  date: '',
   time: '09:00',
 
   platform: 'Instagram',
@@ -93,6 +96,8 @@ const emptyAnalyticsFields: Array<
 function PostEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const requestedDate = params.get('date') || '';
 
   const {
     data,
@@ -111,28 +116,28 @@ function PostEditor() {
   }, [data.posts, id, isNewPost]);
 
   const [formData, setFormData] = useState<Post>(() => {
-    return existingPost ?? createEmptyPost();
+    return existingPost ?? {...createEmptyPost(), date:isCalendarDate(requestedDate)?requestedDate:''};
   });
 
+  const edited = useRef<Set<keyof Post>>(new Set());
+  const initial = useRef<Post | undefined>(existingPost);
+  const currentId = useRef(id);
   const [copied, setCopied] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
 
   useEffect(() => {
-    if (existingPost) {
-      setFormData(existingPost);
-      return;
+    if (currentId.current !== id) {
+      currentId.current=id; edited.current.clear(); initial.current=existingPost;
+      setFormData(existingPost ?? {...createEmptyPost(),date:isCalendarDate(requestedDate)?requestedDate:''});
+    } else if (existingPost) {
+      setFormData(previous => ({...existingPost, ...Object.fromEntries([...edited.current].map(key=>[key,previous[key]]))}));
+      if (!edited.current.size) initial.current=existingPost;
     }
-
-    if (isNewPost) {
-      setFormData(createEmptyPost());
-    }
-  }, [existingPost, isNewPost]);
+  }, [existingPost, id, requestedDate]);
 
   const handleChange = <K extends keyof Post>(field: K, value: Post[K]) => {
-    setFormData((prev) => ({
-      ...prev,
-      [field]: value,
-    }));
+    edited.current.add(field);
+    setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
   const saveSelectedHookToLibrary = (postToSave: Post) => {
@@ -170,13 +175,19 @@ function PostEditor() {
       id: formData.id || generateId(),
     };
 
+    if (!postToSave.topic.trim() || !isPlatformFormat(postToSave.platform,postToSave.format) || !isClockTime(postToSave.time) ||
+      (postToSave.date && !isCalendarDate(postToSave.date)) || (needsSchedule(postToSave.status) && !postToSave.date)) {
+      alert('Укажите тему, подходящий формат, корректное время и дату для запланированной или опубликованной записи.'); return;
+    }
+    if (existingPost && initial.current && [...edited.current].some(key => JSON.stringify(existingPost[key]) !== JSON.stringify(initial.current?.[key]) && JSON.stringify(existingPost[key]) !== JSON.stringify(postToSave[key])) &&
+      !confirm('Некоторые изменённые поля были обновлены другим клиентом. Сохранить ваши значения этих полей?')) return;
     saveSelectedHookToLibrary(postToSave);
 
     if (isNewPost) {
       addPost(postToSave);
       alert('Пост создан');
     } else if (id) {
-      updatePost(id, postToSave);
+      updatePost(id, Object.fromEntries([...edited.current].map(key=>[key,postToSave[key]])) as Partial<Post>);
       alert('Пост сохранен');
     }
 
@@ -215,6 +226,7 @@ function PostEditor() {
 
   const handleGeneratePrompt = () => {
     const prompt = buildPromptForPost(formData, data.settings);
+    edited.current.add('promptForAI'); edited.current.add('status');
 
     setFormData((prev) => ({
       ...prev,
@@ -337,12 +349,9 @@ function PostEditor() {
             <select
               id="post-platform"
               value={formData.platform}
-              onChange={(event) =>
-                handleChange('platform', event.target.value as Platform)
-              }
+              onChange={event => { const platform=event.target.value as Platform;handleChange('platform',platform);handleChange('format',formatsFor(platform)[0]); }}
             >
-              <option value="TikTok">TikTok</option>
-              <option value="Instagram">Instagram</option>
+              {PLATFORMS.map(p=><option key={p}>{p}</option>)}
             </select>
           </div>
 
@@ -355,12 +364,7 @@ function PostEditor() {
                 handleChange('format', event.target.value as Format)
               }
             >
-              <option value="TikTok Video">TikTok Video</option>
-              <option value="TikTok Slideshow">TikTok Slideshow</option>
-              <option value="Instagram Reels">Instagram Reels</option>
-              <option value="Instagram Carousel">Instagram Carousel</option>
-              <option value="Instagram Post">Instagram Post</option>
-              <option value="Instagram Stories">Instagram Stories</option>
+              {formatsFor(formData.platform).map(format=><option key={format}>{format}</option>)}
             </select>
           </div>
 
@@ -583,24 +587,7 @@ function PostEditor() {
         <section className="card">
           <h2>Контент</h2>
 
-          <div className="form-group">
-            <label htmlFor="post-media-urls">Ссылки на изображения (HTTPS, через запятую)</label>
-            <textarea
-              id="post-media-urls"
-              rows={2}
-              value={formData.mediaUrls?.join(', ') || ''}
-              onChange={(event) => handleChange('mediaUrls', parseCommaList(event.target.value).slice(0, 3))}
-              placeholder="https://example.com/image-1.jpg"
-            />
-            <small>Добавьте до трёх общедоступных HTTPS-ссылок. Файлы с вашего устройства здесь не загружаются.</small>
-          </div>
-          {(formData.mediaUrls ?? []).filter((url) => url.startsWith('https://')).length > 0 && (
-            <div className="post-media-preview">
-              {(formData.mediaUrls ?? []).filter((url) => url.startsWith('https://')).map((url) => (
-                <img key={url} src={url} alt="Визуал поста" loading="lazy" style={{ maxWidth: '100%', maxHeight: 220, objectFit: 'contain', marginRight: 8 }} />
-              ))}
-            </div>
-          )}
+          <PostMediaEditor images={formData.mediaUrls || []} otherImages={[...data.posts.filter(p=>p.id!==formData.id).flatMap(p=>p.mediaUrls||[]),...data.ideas.flatMap(i=>i.images||[])]} onChange={images=>handleChange('mediaUrls',images)}/>
 
           <div className="form-group">
             <label htmlFor="visual-scenario">Визуальный сценарий</label>

@@ -1,6 +1,8 @@
 import React from 'react';
 import { useAppContext } from '../context/AppContext';
 import { Link } from 'react-router';
+import { displayDate, isCalendarDate, formatDateLocal } from '../utils/date';
+import { statusLabels } from '../utils/contentLabels';
 import { getAnalyticsSummary } from '../utils/analytics';
 import { Calendar, FilePlus, Lightbulb, Plus } from 'lucide-react';
 
@@ -9,8 +11,8 @@ const Dashboard: React.FC = () => {
   const { posts } = data;
 
   const upcomingPosts = posts
-    .filter((p) => new Date(p.date) >= new Date() && p.status !== 'published')
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    .filter((p) => isCalendarDate(p.date) && p.date >= formatDateLocal(new Date()) && p.status !== 'published')
+    .sort((a, b) => (a.date+' '+a.time).localeCompare(b.date+' '+b.time))
     .slice(0, 5);
 
   const analytics = getAnalyticsSummary(posts);
@@ -60,14 +62,14 @@ const Dashboard: React.FC = () => {
               {upcomingPosts.map((post) => (
                 <Link to={`/posts/${post.id}`} key={post.id} className="post-item">
                   <div className="post-date">
-                    <strong>{new Date(post.date).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })}</strong>
+                    <strong>{displayDate(post.date, { day: '2-digit', month: 'short' })}</strong>
                     <span>{post.time}</span>
                   </div>
                   <div className="post-details">
                     <h4>{post.topic}</h4>
                     <div className="post-meta">
                       <span className={`badge badge-${post.platform.toLowerCase()}`}>{post.platform}</span>
-                      <span className={`badge badge-${post.status}`}>{post.status}</span>
+                      <span className={`badge badge-${post.status}`}>{statusLabels[post.status]}</span>
                     </div>
                   </div>
                 </Link>
@@ -85,7 +87,7 @@ const Dashboard: React.FC = () => {
             {Object.entries(statusCounts).map(([status, count]) => (
               <div key={status} className="status-bar">
                 <div className="status-label">
-                  <span>{status}</span>
+                  <span>{statusLabels[status as keyof typeof statusLabels]}</span>
                   <span className="status-count">{count}</span>
                 </div>
                 <div className="progress-bar">

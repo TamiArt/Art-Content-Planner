@@ -1,15 +1,7 @@
 // Core data types for Art Content Planner
 
-export type Platform = 'TikTok' | 'Instagram';
-
-export type Format =
-  | 'TikTok Video'
-  | 'TikTok Slideshow'
-  | 'Instagram Reels'
-  | 'Instagram Carousel'
-  | 'Instagram Post'
-  | 'Instagram Stories'
-  | 'Instagram Highlights';
+import type { Platform, Format } from './platforms';
+export type { Platform, Format } from './platforms';
 
 export type ContentGoal = 'reach' | 'engagement' | 'trust' | 'lead' | 'sale';
 
@@ -47,7 +39,7 @@ export type HookType =
 
 export interface Post {
   id: string;
-  date: string; // ISO date
+  date: string; // YYYY-MM-DD, empty for unscheduled drafts
   time: string; // HH:mm
   platform: Platform;
   format: Format;

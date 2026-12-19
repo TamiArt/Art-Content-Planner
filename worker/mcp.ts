@@ -1,3 +1,7 @@
+import { DEFAULT_SETTINGS, type AppData, type Post } from '../src/types';
+import { commitMonthlyPlan } from '../src/utils/planner';
+import { isSafeImageUrl } from '../src/utils/mediaPolicy';
+import { PLATFORMS, FORMATS, formatsFor, isPlatform, isPlatformFormat } from '../src/types/platforms';
 import { authenticateOAuthAccessToken } from './oauth';
 
 type McpStatement = {
@@ -99,6 +103,23 @@ export async function revokeMcpToken(db: McpDatabase, userId: number, id: string
   return (result.meta?.changes ?? 0) > 0;
 }
 
+const idempotencyField = { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' } as const;
+const postFields = {
+  topic: { type: 'string', minLength: 1, maxLength: 300 },
+  idea: { type: 'string', maxLength: 10000 },
+  caption: { type: 'string', maxLength: 20000 },
+  visual_scenario: { type: 'string', maxLength: 10000 },
+  date: { type: 'string', description: 'YYYY-MM-DD; omit to create an unscheduled draft' },
+  time: { type: 'string', description: 'HH:mm; defaults to 12:00' },
+  platform: { type: 'string', enum: PLATFORMS },
+  format: { type: 'string', enum: FORMATS },
+  status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'] },
+  hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+  media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
+  cta: { type: 'string', maxLength: 2000 },
+} as const;
+const writeTools = new Set(['create_post', 'create_monthly_plan', 'update_post', 'create_idea', 'upload_image']);
+
 const toolDefinitions = [
   { name: 'upload_image', description: 'Upload a small raster image directly to a post or idea. Accepts base64 PNG, JPEG, WebP or GIF; SVG and files over 180 KiB are rejected. Image bytes are stored in the account snapshot as a data URL.', inputSchema: { type: 'object', required: ['target_type', 'target_id', 'mime_type', 'image_base64'], properties: { target_type: { type: 'string', enum: ['post', 'idea'] }, target_id: { type: 'string', minLength: 1, maxLength: 128 }, mime_type: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }, image_base64: { type: 'string', minLength: 16, maxLength: 245760 } }, additionalProperties: false } },
   { name: 'list_paintings', description: 'List paintings from the connected account portfolio.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
@@ -130,7 +151,7 @@ const toolDefinitions = [
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string' }, platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
+        status: { type: 'string' }, platform: { type: 'string', enum: PLATFORMS },
         date_from: { type: 'string', description: 'Inclusive YYYY-MM-DD' },
         date_to: { type: 'string', description: 'Inclusive YYYY-MM-DD' },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
@@ -144,22 +165,21 @@ const toolDefinitions = [
     inputSchema: {
       type: 'object',
       required: ['topic'],
-      properties: {
-        topic: { type: 'string', minLength: 1, maxLength: 300 },
-        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
-        idea: { type: 'string', maxLength: 10000 },
-        caption: { type: 'string', maxLength: 20000 },
-        visual_scenario: { type: 'string', maxLength: 10000 },
-        date: { type: 'string', description: 'YYYY-MM-DD; omit to create an unscheduled draft' },
-        time: { type: 'string', description: 'HH:mm; defaults to 12:00' },
-        platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
-        format: { type: 'string', enum: ['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'] },
-        status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'] },
-        hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
-        media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
-        cta: { type: 'string', maxLength: 2000 },
-      },
+      properties: { ...postFields, idempotency_key: idempotencyField },
       additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_monthly_plan',
+    description: 'After user approval, save up to 100 dated posts as a single monthly plan. Occupied date/time slots are skipped, never overwritten. Returns canonical post IDs; retry with the same idempotency key.',
+    inputSchema: { type: 'object', required: ['month', 'posts', 'idempotency_key'], additionalProperties: false,
+      properties: {
+        month: { type: 'string', description: 'YYYY-MM' },
+        idempotency_key: idempotencyField,
+        posts: { type: 'array', minItems: 1, maxItems: 100, items: {
+          type: 'object', required: ['topic', 'date', 'time'], properties: postFields, additionalProperties: false,
+        } },
+      },
     },
   },
   {
@@ -175,10 +195,10 @@ const toolDefinitions = [
           properties: {
             topic: { type: 'string', maxLength: 300 }, idea: { type: 'string', maxLength: 10000 },
             caption: { type: 'string', maxLength: 20000 }, visual_scenario: { type: 'string', maxLength: 10000 },
-            date: { type: 'string' }, time: { type: 'string' },
+            date: { type: 'string', description: 'YYYY-MM-DD; empty string clears the date for a draft' }, time: { type: 'string' },
             status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'] },
-            platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
-            format: { type: 'string' }, cta: { type: 'string', maxLength: 2000 },
+            platform: { type: 'string', enum: PLATFORMS },
+            format: { type: 'string', enum: FORMATS }, cta: { type: 'string', maxLength: 2000 },
             hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
             media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3 },
           },
@@ -218,21 +238,6 @@ const isDate = (value: unknown): value is string => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-};
-
-const isSafeImageUrl = (value: unknown): value is string => {
-  if (typeof value !== 'string' || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
-    const host = url.hostname.toLowerCase().replaceAll('[', '').replaceAll(']', '');
-    if (host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
-    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
-        host === 'metadata.google.internal' || host === '169.254.169.254' ||
-        /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.)/.test(host) ||
-        host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
-    return true;
-  } catch { return false; }
 };
 
 const isSafeImageReference = (value: unknown): value is string =>
@@ -329,6 +334,33 @@ const saveSnapshot = async (db: McpDatabase, userId: number, row: SnapshotRow, d
   return { revision: row.revision + 1, updatedAt };
 };
 
+const buildPost = (args: Record<string, unknown>): Post => {
+  const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
+  if (!topic || topic.length > 300) throw new Error('topic is required and must be at most 300 characters.');
+  if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
+  if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
+  if (args.platform !== undefined && !isPlatform(args.platform)) throw new Error('Unsupported platform.');
+  for (const [key, max] of [['idea', 10000], ['caption', 20000], ['visual_scenario', 10000], ['cta', 2000]] as const) if (args[key] !== undefined && (typeof args[key] !== 'string' || args[key].length > max)) throw new Error(`${key} must be text within the allowed length.`);
+  const platform = isPlatform(args.platform) ? args.platform : 'Instagram';
+  const format = args.format ?? formatsFor(platform)[0];
+  if (!isPlatformFormat(platform, format)) throw new Error('Unsupported format for platform.');
+  if (args.status === 'scheduled' && !args.date) throw new Error('A scheduled post requires a date.');
+  if (args.status !== undefined && (typeof args.status !== 'string' || !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(args.status))) throw new Error('Unsupported post status.');
+  if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
+  if (args.media_urls !== undefined && !isSafeImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
+  const id = crypto.randomUUID();
+  return {
+    id, date: isDate(args.date) ? args.date : '', time: isTime(args.time) ? args.time : '12:00',
+    platform, format,
+    goal: 'engagement', funnelStage: 'trust', mainMetric: 'saves',
+    topic, idea: String(args.idea ?? ''), hookVariants: [], visualScenario: String(args.visual_scenario ?? ''),
+    textStructure: '', cta: String(args.cta ?? ''), seoKeys: [], lsiKeys: [],
+    hashtags: Array.isArray(args.hashtags) ? args.hashtags.slice(0, 5) : [],
+    mediaUrls: Array.isArray(args.media_urls) ? args.media_urls : [],
+    aiResponse: String(args.caption ?? ''), status: (args.status ?? (args.date ? 'scheduled' : 'text-ready')) as Post['status'],
+  };
+};
+
 const runTool = async (db: McpDatabase, userId: number, name: string, args: Record<string, unknown>) => {
   if (name === 'upload_image') {
     const targetType = args.target_type;
@@ -381,14 +413,14 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   if (name === 'list_posts') {
     if (args.date_from !== undefined && !isDate(args.date_from)) throw new Error('date_from must use YYYY-MM-DD.');
     if (args.date_to !== undefined && !isDate(args.date_to)) throw new Error('date_to must use YYYY-MM-DD.');
-    if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
+    if (args.platform !== undefined && !isPlatform(args.platform)) throw new Error('Unsupported platform.');
     const limit = readLimit(args.limit);
     const { data } = await readSnapshot(db, userId);
     const posts = (data.posts as Record<string, unknown>[])
       .filter((post) => !args.status || post.status === args.status)
       .filter((post) => !args.platform || post.platform === args.platform)
-      .filter((post) => !args.date_from || (typeof post.date === 'string' && post.date >= String(args.date_from)))
-      .filter((post) => !args.date_to || (typeof post.date === 'string' && post.date <= String(args.date_to)))
+      .filter((post) => !args.date_from || (isDate(post.date) && post.date >= String(args.date_from)))
+      .filter((post) => !args.date_to || (isDate(post.date) && post.date <= String(args.date_to)))
       .sort((a, b) => `${a.date ?? ''} ${a.time ?? ''}`.localeCompare(`${b.date ?? ''} ${b.time ?? ''}`));
     return posts.slice(0, limit);
   }
@@ -408,38 +440,44 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   }
 
   if (name === 'create_post') {
-    const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
-    if (!topic || topic.length > 300) throw new Error('topic is required and must be at most 300 characters.');
-    if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
-    if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
-    if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
-    for (const [key, max] of [['idea', 10000], ['caption', 20000], ['visual_scenario', 10000], ['cta', 2000]] as const) if (args[key] !== undefined && (typeof args[key] !== 'string' || args[key].length > max)) throw new Error(`${key} must be text within the allowed length.`);
-    if (args.format !== undefined && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'].includes(String(args.format))) throw new Error('Unsupported post format.');
-    if (args.status !== undefined && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(String(args.status))) throw new Error('Unsupported post status.');
-    if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
-    if (args.media_urls !== undefined && !isSafeImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
+    const post = buildPost(args);
     const { row, data } = await readSnapshot(db, userId);
     const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
     if (idempotencyKey) {
       const previous = await readIdempotency(data, name, idempotencyKey, args);
       if (previous) return { ...(previous as Record<string, unknown>), revision: row.revision };
     }
-    const id = crypto.randomUUID();
-    const post = {
-      id, date: args.date ?? '', time: args.time ?? '12:00',
-      platform: args.platform ?? 'Instagram', format: args.format ?? 'Instagram Post',
-      goal: 'engagement', funnelStage: 'trust', mainMetric: 'saves',
-      topic, idea: args.idea ?? '', hookVariants: [], visualScenario: args.visual_scenario ?? '',
-      textStructure: '', cta: args.cta ?? '', seoKeys: [], lsiKeys: [],
-      hashtags: Array.isArray(args.hashtags) ? args.hashtags.slice(0, 5) : [],
-      mediaUrls: Array.isArray(args.media_urls) ? args.media_urls : [],
-      aiResponse: args.caption ?? '', status: args.status ?? (args.date ? 'scheduled' : 'text-ready'),
-    };
     (data.posts as unknown[]).push(post);
     const result = { post };
     if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
     const saved = await saveSnapshot(db, userId, row, data);
     return { ...result, ...saved };
+  }
+
+  if (name === 'create_monthly_plan') {
+    const month = args.month;
+    const key = validateIdempotencyKey(args.idempotency_key);
+    if (!key || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('A valid YYYY-MM month and idempotency_key are required.');
+    if (!Array.isArray(args.posts) || args.posts.length < 1 || args.posts.length > 100) throw new Error('posts must contain one to 100 entries.');
+    const preview = args.posts.map((entry: unknown) => {
+      if (!isObject(entry) || !isDate(entry.date) || !entry.date.startsWith(month + '-') || !isTime(entry.time)) throw new Error('Each post requires a valid date in the selected month and time.');
+      if (Object.keys(entry).some(field => !Object.hasOwn(postFields, field))) throw new Error('Unsupported post field.');
+      if (entry.media_urls !== undefined && (!Array.isArray(entry.media_urls) || !entry.media_urls.every(isSafeImageUrl))) throw new Error('Use public HTTPS image URLs (upload raster files separately).');
+      return buildPost(entry);
+    });
+    const { row, data } = await readSnapshot(db, userId);
+    const previous = await readIdempotency(data, name, key, args);
+    if (previous) return { ...(previous as Record<string, unknown>), revision: row.revision };
+    const snapshot = { ...data, monthlyPlans: Array.isArray(data.monthlyPlans) ? data.monthlyPlans : [] } as unknown as AppData;
+    const plan = { id: crypto.randomUUID(), month, createdAt: new Date().toISOString(),
+      settings: snapshot.settings?.generator ?? DEFAULT_SETTINGS.generator, postIds: [] };
+    const next = commitMonthlyPlan(snapshot, plan, preview);
+    const savedPlan = next.monthlyPlans.find(p => p.id === plan.id);
+    const postIds = savedPlan?.postIds ?? [];
+    const result = { month, plan_id: savedPlan?.id ?? null, post_ids: postIds, created: postIds.length, skipped: preview.length - postIds.length };
+    Object.assign(data, { posts: next.posts, monthlyPlans: next.monthlyPlans });
+    await writeIdempotency(data, name, key, args, result);
+    return { ...result, ...await saveSnapshot(db, userId, row, data) };
   }
 
   if (name === 'update_post') {
@@ -458,18 +496,29 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     for (const [key, value] of Object.entries(updates)) {
       const field = fieldMap[key];
       if (!field) throw new Error(`Unsupported update field: ${key}`);
-      if (key === 'date' && !isDate(value)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
+      if (key === 'date' && value !== '' && !isDate(value)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
       if (key === 'time' && !isTime(value)) throw new Error('time must use HH:mm.');
       if (key === 'topic' && (typeof value !== 'string' || !value.trim() || value.length > 300)) throw new Error('topic must be a non-empty string of at most 300 characters.');
       if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > 20000)) throw new Error(`${key} must be text within the allowed length.`);
       if (key === 'hashtags' && (!Array.isArray(value) || value.length > 5 || value.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
       if (key === 'media_urls' && !isSafeImageList(value)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
       if (key === 'status' && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'].includes(String(value))) throw new Error('Unsupported post status.');
-      if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
-      if (key === 'format' && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow', 'Instagram Highlights'].includes(String(value))) throw new Error('Unsupported post format.');
+      if (key === 'platform' && !isPlatform(value)) throw new Error('Unsupported platform.');
+      if (key === 'format' && !FORMATS.includes(value as typeof FORMATS[number])) throw new Error('Unsupported post format.');
       post[field] = value;
     }
-    if ((Object.prototype.hasOwnProperty.call(updates, 'date') || Object.prototype.hasOwnProperty.call(updates, 'time')) && !Object.prototype.hasOwnProperty.call(updates, 'status')) post.status = 'scheduled';
+    if (updates.platform !== undefined || updates.format !== undefined) {
+      if (!isPlatform(post.platform)) throw new Error('Unsupported platform.');
+      if (updates.format === undefined && !isPlatformFormat(post.platform, post.format)) post.format = formatsFor(post.platform)[0];
+      if (!isPlatformFormat(post.platform, post.format)) throw new Error('Unsupported format for platform.');
+    }
+    if (updates.status === undefined && updates.date !== undefined) {
+      if (updates.date === '' && post.status === 'scheduled') post.status = 'text-ready';
+      else if (updates.date !== '' && post.status !== 'published') post.status = 'scheduled';
+    }
+    if ((post.status === 'scheduled' || post.status === 'published') && (!isDate(post.date) || !isTime(post.time))) {
+      throw new Error('Scheduled and published posts require a valid date and time.');
+    }
     const saved = await saveSnapshot(db, userId, row, data);
     return { post, ...saved };
   }
@@ -621,7 +670,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     }
     if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
     if (message.method === 'tools/list') {
-      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, _meta: { ...(('_meta' in tool && tool._meta) ? tool._meta : {}), securitySchemes: [{ type: 'oauth2', scopes: [['create_post', 'update_post', 'create_idea', 'upload_image'].includes(tool.name) ? 'planner:write' : 'planner:read'] }] } })) } });
+      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, _meta: { ...(('_meta' in tool && tool._meta) ? tool._meta : {}), securitySchemes: [{ type: 'oauth2', scopes: [writeTools.has(tool.name) ? 'planner:write' : 'planner:read'] }] } })) } });
     }
     if (message.method === 'tools/call') {
       const params = isObject(message.params) ? message.params : {};
@@ -630,7 +679,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
       if (!toolDefinitions.some((tool) => tool.name === name)) {
         return response(rpcError(id, -32602, 'Unknown tool.'));
       }
-      const requiredScope = ['create_post', 'update_post', 'create_idea', 'upload_image'].includes(name) ? 'planner:write' : 'planner:read';
+      const requiredScope = writeTools.has(name) ? 'planner:write' : 'planner:read';
       if (oauthScopes && !oauthScopes.includes(requiredScope)) {
         const resourceMetadata = new URL(request.url).origin + '/.well-known/oauth-protected-resource/mcp';
         return response({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: `Missing required scope: ${requiredScope}` }], _meta: { 'mcp/www_authenticate': [`Bearer resource_metadata="${resourceMetadata}", error="insufficient_scope", error_description="Reauthorize with ${requiredScope}"`] } } });

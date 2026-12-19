@@ -1,9 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import { useAppContext } from '../context/AppContext';
 import type { MonthlyPlan, Post } from '../types';
 import { goalColors, goalLabels } from '../utils/contentLabels';
 import { logger } from '../utils/logger';
+import { commitMonthlyPlan } from '../utils/planner';
+import { displayDate } from '../utils/date';
+import PlatformBadge from '../components/planner/PlatformBadge';
 import { CheckCircle, XCircle, Calendar } from 'lucide-react';
 
 type ContentPlanReviewState = {
@@ -14,7 +17,8 @@ type ContentPlanReviewState = {
 const ContentPlanReview: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { addPosts, addMonthlyPlan } = useAppContext();
+  const { data, approveMonthlyPlan } = useAppContext();
+  const approved = useRef(false);
 
   const [generatedPosts, setGeneratedPosts] = useState<Post[]>([]);
   const [monthlyPlanData, setMonthlyPlanData] = useState<MonthlyPlan | null>(null);
@@ -35,31 +39,13 @@ const ContentPlanReview: React.FC = () => {
   }, [location.state, navigate]);
 
   const handleApprove = () => {
-    if (generatedPosts.length === 0) {
-      alert('Нет постов для одобрения');
-      return;
-    }
-
+    if (!monthlyPlanData || !generatedPosts.length || approved.current) return;
+    const candidate = commitMonthlyPlan(data, monthlyPlanData, generatedPosts);
+    if (candidate === data) { alert('Все выбранные слоты уже заняты или этот план сохранён. Существующие записи не изменены.'); return; }
+    approved.current = true;
     setIsApproving(true);
-
-    logger.debug('Approving posts:', generatedPosts.length);
-
-    // Add all posts to the app context
-    addPosts(generatedPosts);
-
-    // Add monthly plan if provided
-    if (monthlyPlanData) {
-      addMonthlyPlan(monthlyPlanData);
-    }
-
-    logger.debug('Posts approved and saved');
-
-    // Small delay to ensure state is saved
-    setTimeout(() => {
-      setIsApproving(false);
-      alert(`✅ ${generatedPosts.length} постов добавлено в календарь!`);
-      navigate('/calendar');
-    }, 500);
+    approveMonthlyPlan(monthlyPlanData, generatedPosts);
+    navigate(`/calendar?date=${monthlyPlanData.month}-01`, {replace:true});
   };
 
   const handleReject = () => {
@@ -80,16 +66,15 @@ const ContentPlanReview: React.FC = () => {
     );
   }
 
-  const monthName = generatedPosts[0]?.date
-    ? new Date(generatedPosts[0].date).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
-    : '';
+  const monthName = displayDate(generatedPosts[0].date, { month: 'long', year: 'numeric' });
+  const newCount = monthlyPlanData ? commitMonthlyPlan(data,monthlyPlanData,generatedPosts).posts.length - data.posts.length : 0;
 
   return (
     <div className="content-plan-review">
       <header className="page-header">
         <div>
           <h1>Просмотр контент-плана</h1>
-          <p>{monthName} — {generatedPosts.length} публикаций</p>
+          <p>{monthName} — {generatedPosts.length} публикаций, новых свободных слотов: {newCount}</p>
         </div>
         <div className="header-actions">
           <button
@@ -103,7 +88,7 @@ const ContentPlanReview: React.FC = () => {
           <button
             className="btn btn-primary btn-large"
             onClick={handleApprove}
-            disabled={isApproving}
+            disabled={isApproving || newCount === 0}
           >
             <CheckCircle size={16} />
             {isApproving ? 'Сохранение...' : 'Одобрить и добавить в календарь'}
@@ -127,8 +112,8 @@ const ContentPlanReview: React.FC = () => {
           </div>
           <div className="summary-item">
             <strong>Период:</strong>{' '}
-            {new Date(generatedPosts[0].date).toLocaleDateString('ru-RU')} -{' '}
-            {new Date(generatedPosts[generatedPosts.length - 1].date).toLocaleDateString('ru-RU')}
+            {displayDate(generatedPosts[0].date)} -{' '}
+            {displayDate(generatedPosts[generatedPosts.length - 1].date)}
           </div>
         </div>
       </div>
@@ -148,18 +133,17 @@ const ContentPlanReview: React.FC = () => {
                 <th>Тема</th>
                 <th>Хэштеги</th>
                 <th>Промпт</th>
+                <th>Слот</th>
               </tr>
             </thead>
             <tbody>
               {generatedPosts.map((post, index) => (
                 <tr key={post.id}>
                   <td>{index + 1}</td>
-                  <td>{new Date(post.date).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })}</td>
+                  <td>{displayDate(post.date, { day: '2-digit', month: 'short' })}</td>
                   <td>{post.time}</td>
                   <td>
-                    <span className={`badge badge-${post.platform.toLowerCase()}`}>
-                      {post.platform}
-                    </span>
+                    <PlatformBadge platform={post.platform}/>
                   </td>
                   <td className="format-cell">{post.format}</td>
                   <td>
@@ -186,6 +170,7 @@ const ContentPlanReview: React.FC = () => {
                       <span className="status-indicator status-pending">Нет</span>
                     )}
                   </td>
+                  <td>{data.posts.some(p=>p.date===post.date && p.time===post.time)?'Занят — пропустить':'Свободен'}</td>
                 </tr>
               ))}
             </tbody>
@@ -200,10 +185,10 @@ const ContentPlanReview: React.FC = () => {
         <button
           className="btn btn-primary btn-large"
           onClick={handleApprove}
-          disabled={isApproving}
+          disabled={isApproving || newCount === 0}
         >
           <Calendar size={20} />
-          {isApproving ? 'Добавление в календарь...' : `Добавить ${generatedPosts.length} постов в календарь`}
+          {isApproving ? 'Добавление в календарь...' : `Добавить ${newCount} постов в календарь`}
         </button>
       </div>
     </div>

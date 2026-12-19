@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useAppContext } from '../context/AppContext';
 import type { ContentGoal, Format, FunnelStage, Idea, Platform, Post } from '../types';
 import { formatDateLocal } from '../utils/date';
+import { PLATFORMS, formatsFor } from '../types/platforms';
 import { goalLabels } from '../utils/contentLabels';
 import { CalendarPlus, Edit3, FilePlus, ImagePlus, Lightbulb, Plus, Trash2, X } from 'lucide-react';
 
@@ -343,21 +344,15 @@ const IdeaBank: React.FC = () => {
           <div className="form-grid form-grid-4">
             <div className="form-group">
               <label>Платформа</label>
-              <select value={form.platform} onChange={(e) => setForm((prev) => ({ ...prev, platform: e.target.value as Platform }))}>
-                <option value="Instagram">Instagram</option>
-                <option value="TikTok">TikTok</option>
+              <select value={form.platform} onChange={e=>{const platform=e.target.value as Platform;setForm(prev=>({...prev,platform,format:formatsFor(platform)[0]}));}}>
+                {PLATFORMS.map(p=><option key={p}>{p}</option>)}
               </select>
             </div>
 
             <div className="form-group">
               <label>Формат</label>
               <select value={form.format} onChange={(e) => setForm((prev) => ({ ...prev, format: e.target.value as Format }))}>
-                <option value="Instagram Post">Instagram Post</option>
-                <option value="Instagram Reels">Instagram Reels</option>
-                <option value="Instagram Carousel">Instagram Carousel</option>
-                <option value="Instagram Stories">Instagram Stories</option>
-                <option value="TikTok Video">TikTok Video</option>
-                <option value="TikTok Slideshow">TikTok Slideshow</option>
+                {formatsFor(form.platform).map(f=><option key={f}>{f}</option>)}
               </select>
             </div>
 

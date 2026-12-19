@@ -1,3 +1,4 @@
+import { displayDate } from './date';
 import type { Post, PostAnalytics } from '../types';
 
 export const calculateAnalytics = (analytics: Partial<PostAnalytics>): PostAnalytics => {
@@ -103,7 +104,7 @@ export const getAnalyticsSummary = (posts: Post[]): AnalyticsSummary => {
   const dayMap = new Map<string, { total: number; count: number }>();
   publishedPosts.forEach((p) => {
     if (p.analytics?.engagementRate) {
-      const day = new Date(p.date).toLocaleDateString('ru-RU', { weekday: 'long' });
+      const day = displayDate(p.date, { weekday: 'long' });
       const current = dayMap.get(day) || { total: 0, count: 0 };
       dayMap.set(day, { total: current.total + p.analytics.engagementRate, count: current.count + 1 });
     }

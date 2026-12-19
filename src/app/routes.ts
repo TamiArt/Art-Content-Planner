@@ -1,6 +1,7 @@
 import { createBrowserRouter } from 'react-router';
 import Layout from '../components/Layout';
 import Dashboard from '../pages/Dashboard';
+import KanbanDashboard from '../pages/KanbanDashboard';
 import MonthGenerator from '../pages/MonthGenerator';
 import ContentPlanReview from '../pages/ContentPlanReview';
 import CalendarView from '../pages/CalendarView';
@@ -22,6 +23,7 @@ export const router = createBrowserRouter([
     Component: Layout,
     children: [
       { index: true, Component: Dashboard },
+      { path: 'dashboard', Component: KanbanDashboard },
       { path: 'generate', Component: MonthGenerator },
       { path: 'review', Component: ContentPlanReview },
       { path: 'calendar', Component: CalendarView },

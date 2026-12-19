@@ -11,7 +11,7 @@ import type {
   SourceType,
   StorySequence,
 } from '../types';
-import { formatDateLocal } from './date';
+import { formatDateLocal, parseCalendarDate } from './date';
 
 const generateId = (): string => `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
@@ -292,7 +292,7 @@ export const createServiceWarmupCampaign = (service: Service, startDate = new Da
 };
 
 export const createFormatVariations = (post: Post): Post[] => {
-  const date = formatDateLocal(addDays(new Date(post.date), 1));
+  const date = formatDateLocal(addDays((parseCalendarDate(post.date) ?? new Date()), 1));
   return [
     createPost({
       date,
@@ -312,7 +312,7 @@ export const createFormatVariations = (post: Post): Post[] => {
       hookType: post.hookType,
     }),
     createPost({
-      date: formatDateLocal(addDays(new Date(post.date), 2)),
+      date: formatDateLocal(addDays((parseCalendarDate(post.date) ?? new Date()), 2)),
       time: '12:00',
       platform: 'Instagram',
       format: 'Instagram Carousel',
