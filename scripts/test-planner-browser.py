@@ -79,6 +79,13 @@ def run(browser, origin):
     page.reload()
     expect(page.locator('[data-status="visual-ready"]').locator(f'[data-post-id="{post_id}"]')).to_be_visible()
     wait_saved(lambda d: d["posts"][0]["status"]=="visual-ready")
+    # Browser quota failure cannot block an online save.
+    page.evaluate("""() => { const original=Storage.prototype.setItem; Storage.prototype.setItem=function(key,value){ if(key.startsWith('art-content-planner-pending:')) throw new DOMException('Quota exceeded','QuotaExceededError'); return original.call(this,key,value); }; window.restoreStorage=()=>{Storage.prototype.setItem=original}; }""")
+    card.locator("select").select_option("idea")
+    wait_saved(lambda d: d["posts"][0]["status"]=="idea")
+    page.evaluate("window.restoreStorage()")
+    card.locator("select").select_option("visual-ready")
+    wait_saved(lambda d: d["posts"][0]["status"]=="visual-ready")
     # Another authenticated browser session observes the same records and a subsequent move.
     second=browser.new_context(viewport={"width":1280,"height":900})
     res=second.request.post(origin+"/api/auth/login",data={"email":"planner-browser@example.invalid","password":"synthetic-browser-password"})

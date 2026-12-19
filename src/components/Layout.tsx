@@ -89,7 +89,7 @@ const Layout: React.FC = () => {
       <main className="main-content">
         {user && syncConflict.length > 0 ? <section className="planner-sync-warning" role="alert">
           <strong>Конфликт синхронизации: {syncConflict.length} совпадающих изменений.</strong>
-          <p>Локальные изменения сохранены в очереди. Другие поля будут объединены; выберите, какие значения оставить для конфликтующих полей.</p>
+          <p>Другие поля будут объединены. Выберите значения для конфликтующих полей; не закрывайте приложение до подтверждения сервером.</p>
           <div className="planner-toolbar"><button className="btn btn-secondary" onClick={()=>resolveSyncConflict('remote')}>Оставить серверные значения</button><button className="btn btn-primary" onClick={()=>resolveSyncConflict('local')}>Сохранить мои значения</button></div>
         </section> : user && (syncStatus==='error'||syncStatus==='offline') && <section className="planner-sync-warning" role="alert">
           <p>Изменения ещё не подтверждены сервером. Не очищайте данные браузера. При необходимости сделайте экспорт резервной копии.</p><button className="btn btn-secondary" onClick={retrySync}>Повторить синхронизацию</button>

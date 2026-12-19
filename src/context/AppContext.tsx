@@ -123,7 +123,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const active=()=>generation.current===accountGeneration;
     // Preserve the pending edit across reloads, including the baseline needed for conflict resolution.
     if(!writePendingSync(accountId,{base:baseRef.current,local:data,deleted:deletedRef.current})){
-      setSyncStatus('error');return;
+      setSyncNotice('Браузер не смог сохранить локальную очередь. Не закрывайте приложение до подтверждения сервером; при отсутствии сети сделайте экспорт.');
     }
     if(conflictRef.current){setSyncStatus('error');return;}
     setSyncStatus(navigator.onLine?'syncing':'offline');
@@ -139,6 +139,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         revision.current=result.revision;baseRef.current=data;rebaseAttempts.current=0;
         if(changeId===localChangeId.current){
           syncedChangeId.current=changeId;clearPendingSync(accountId);setSyncStatus('synced');
+          setSyncNotice(note=>note.startsWith('Браузер не смог сохранить')?'':note);
         }else{
           writePendingSync(accountId,{base:data,local:latestData.current,deleted:deletedRef.current});
         }
@@ -153,7 +154,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const parsed=fromSyncData(remote.data);
           const mergedDeleted=mergeSyncDeleted(deletedRef.current,parsed.deleted);
           const result=reconcileSnapshots(baseline,data,parsed.data);
-          if(result.skippedGeneratedSlots)setSyncNotice(`Пропущены занятые слоты месячного плана: ${result.skippedGeneratedSlots}. Существующие записи сохранены.`);
+          if(result.occupiedSlots)setSyncNotice(`Другой клиент занял слоты месячного плана: ${result.occupiedSlots}. При выборе моих значений новые карточки сохранятся без даты; при выборе серверных — будут пропущены.`);
           if(result.conflicts.length){
             conflictRef.current={remote:parsed.data,revision:remote.revision,deleted:mergedDeleted};
             setSyncConflict(result.conflicts);setSyncStatus('error');return;
@@ -228,7 +229,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if(pending){
           const mergedDeleted=mergeSyncDeleted(parsed.deleted,pending.deleted);
           const result=reconcileSnapshots(pending.base,pending.local,parsed.data);
-          if(result.skippedGeneratedSlots)setSyncNotice(`Пропущены занятые слоты месячного плана: ${result.skippedGeneratedSlots}.`);
+          if(result.occupiedSlots)setSyncNotice(`Другой клиент занял слоты месячного плана: ${result.occupiedSlots}. При выборе моих значений новые карточки сохранятся без даты; при выборе серверных — будут пропущены.`);
           if(result.conflicts.length){
             baseRef.current=pending.base;
             conflictRef.current={remote:parsed.data,revision:remote.revision,deleted:mergedDeleted};
@@ -278,7 +279,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const logout = async () => {
-    if(user && (inFlight.current || localChangeId.current!==syncedChangeId.current) && !window.confirm('Есть несинхронизированные изменения. Они останутся в локальной очереди этого аккаунта. Выйти?'))return;
+    if(user && (inFlight.current || localChangeId.current!==syncedChangeId.current) && !window.confirm('Есть несинхронизированные изменения. Если локальная очередь недоступна, изменения могут быть потеряны. Выйти?'))return;
     await authApi.logout();
     resetSyncSession();
     syncReady.current = false;
@@ -296,7 +297,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const store = (next: AppData): AppData => {
-    saveAppData(next);
+    try {saveAppData(next);} catch(error) {if(!user)throw error;}
     return next;
   };
 

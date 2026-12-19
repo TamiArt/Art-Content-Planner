@@ -1,4 +1,5 @@
 import type { AppData } from '../types';
+import { needsSchedule } from './planner';
 
 type Obj = Record<string, unknown>;
 const isObject = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -40,12 +41,19 @@ export function reconcileSnapshots(base: AppData, local: AppData, remote: AppDat
   const originalIds=new Set(base.posts.map(p=>p.id));
   const remoteIds=new Set(remote.posts.map(p=>p.id));
   const remoteSlots=new Set(remote.posts.filter(p=>p.date).map(p=>p.date+'|'+p.time));
-  const generatedIds=new Set(local.monthlyPlans.filter(p=>!base.monthlyPlans.some(b=>b.id===p.id)).flatMap(p=>p.postIds));
+  const generatedIds=new Set((local.monthlyPlans ?? []).filter(p=>!(base.monthlyPlans ?? []).some(b=>b.id===p.id)).flatMap(p=>p.postIds));
   const collisions=new Set(local.posts.filter(p=>generatedIds.has(p.id)&&!originalIds.has(p.id)&&!remoteIds.has(p.id)&&p.date&&remoteSlots.has(p.date+'|'+p.time)).map(p=>p.id));
   if(collisions.size){
-    // Only generated additions are skipped; pre-existing records and manual entries remain.
-    data={...data,posts:data.posts.filter(p=>!collisions.has(p.id)),monthlyPlans:data.monthlyPlans
-      .map(p=>({...p,postIds:p.postIds.filter(id=>!collisions.has(id))})).filter(p=>p.postIds.length||base.monthlyPlans.some(b=>b.id===p.id)||remote.monthlyPlans.some(r=>r.id===p.id))};
+    // A concurrent approval may include edited drafts. Never silently discard them.
+    // Remote choice skips the occupied slots; local choice keeps their content as
+    // unscheduled drafts, without overwriting any remote slot.
+    conflicts.push(...[...collisions].map(id=>'monthlyPlans/occupiedSlot/'+id));
+    if(choice==='local'){
+      data={...data,posts:data.posts.map(p=>collisions.has(p.id)?{...p,date:'',status:needsSchedule(p.status)?'text-ready':p.status}:p)};
+    }else{
+      data={...data,posts:data.posts.filter(p=>!collisions.has(p.id)),monthlyPlans:(data.monthlyPlans ?? [])
+        .map(p=>({...p,postIds:p.postIds.filter(id=>!collisions.has(id))})).filter(p=>p.postIds.length||(base.monthlyPlans ?? []).some(b=>b.id===p.id)||(remote.monthlyPlans ?? []).some(r=>r.id===p.id))};
+    }
   }
-  return {data, conflicts, skippedGeneratedSlots:collisions.size};
+  return {data, conflicts, skippedGeneratedSlots:collisions.size, occupiedSlots:collisions.size};
 }
