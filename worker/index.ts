@@ -1,4 +1,5 @@
 import { createMcpToken, handleMcpRequest, listMcpTokens, revokeMcpToken } from './mcp';
+import { handleOAuthRequest } from './oauth';
 
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -242,23 +243,31 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const body = await readJson(request);
     const data = body.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return json({ error: 'Некорректные данные' }, 400);
-    const current = await env.DB.prepare('SELECT revision FROM user_data WHERE user_id = ?')
-      .bind(user.id).first<{ revision: number }>();
-    const incomingRevision = Number(body.revision);
-    if (current && incomingRevision !== current.revision) {
-      return json({ error: 'Данные изменились на другом устройстве', revision: current.revision }, 409);
+    const incomingRevision = body.revision;
+    if (typeof incomingRevision !== 'number' || !Number.isSafeInteger(incomingRevision) || incomingRevision < 0) {
+      return json({ error: 'Некорректная ревизия' }, 400);
     }
-    if (!current && incomingRevision !== 0) return json({ error: 'Некорректная ревизия', revision: 0 }, 409);
-
-    const revision = (current?.revision ?? 0) + 1;
+    const revision = incomingRevision + 1;
     const updatedAt = new Date().toISOString();
     const payload = JSON.stringify(data);
     if (payload.length > MAX_BODY_CHARS) return json({ error: 'Данные слишком велики' }, 413);
 
-    await env.DB.prepare(`
-      INSERT INTO user_data(user_id, payload, revision, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET payload = excluded.payload, revision = excluded.revision, updated_at = excluded.updated_at
-    `).bind(user.id, payload, revision, updatedAt).run();
+    // One conditional write, not a read followed by an unconditional overwrite.
+    // MCP and web clients must compete on the same snapshot revision.
+    const result = incomingRevision === 0
+      ? await env.DB.prepare(`
+          INSERT INTO user_data(user_id, payload, revision, updated_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(user_id) DO NOTHING
+        `).bind(user.id, payload, revision, updatedAt).run()
+      : await env.DB.prepare(`
+          UPDATE user_data SET payload = ?, revision = ?, updated_at = ?
+          WHERE user_id = ? AND revision = ?
+        `).bind(payload, revision, updatedAt, user.id, incomingRevision).run();
+    if ((result.meta?.changes ?? 0) !== 1) {
+      const current = await env.DB.prepare('SELECT revision FROM user_data WHERE user_id = ?')
+        .bind(user.id).first<{ revision: number }>();
+      return json({ error: 'Данные изменились на другом устройстве', revision: current?.revision ?? 0 }, 409);
+    }
     return json({ revision, updatedAt });
   }
 
@@ -268,6 +277,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    try {
+      const oauthResponse = await handleOAuthRequest(request, env);
+      if (oauthResponse) return oauthResponse;
+    } catch (error) {
+      console.error('OAuth request failed', error);
+      return json({ error: 'OAuth request failed' }, 500);
+    }
     if (url.pathname === '/mcp') {
       try {
         return await handleMcpRequest(request, env);

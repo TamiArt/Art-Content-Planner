@@ -12,6 +12,7 @@ class MemoryStatement {
   bind(...values) { this.values = values; return this; }
   async first() {
     const q = this.query;
+    if (q.includes('SELECT email FROM users WHERE id')) return { email: `account-${this.values[0]}@example.test` };
     if (q.includes('FROM mcp_tokens WHERE token_hash')) {
       return [...this.database.tokens.values()].find((row) => row.token_hash === this.values[0] && !row.revoked_at) ?? null;
     }
@@ -115,7 +116,17 @@ try {
   assert.equal(initialized.body.result.serverInfo.name, 'art-content-planner');
 
   const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_profile', 'get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  const profileDefinition = tools.body.result.tools.find((tool) => tool.name === 'get_profile');
+  assert.equal(profileDefinition._meta['openai/profile'], true, 'ChatGPT profile metadata must identify the authenticated account tool');
+  assert.deepEqual(profileDefinition._meta.securitySchemes[0], { type: 'oauth2', scopes: ['planner:read'] });
+  const writeDefinition = tools.body.result.tools.find((tool) => tool.name === 'create_post');
+  assert.deepEqual(writeDefinition._meta.securitySchemes[0], { type: 'oauth2', scopes: ['planner:write'] });
+  const profile = await call({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_profile', arguments: {} } });
+  assert.ok(profile.body.result.structuredContent.id.startsWith('acp_profile_'));
+  assert.equal(profile.body.result.structuredContent.email, 'account-42@example.test');
+  const secondProfile = await callWithToken((await createMcpToken(db, 84, 'profile-check')).token, { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'get_profile', arguments: {} } });
+  assert.notEqual(profile.body.result.structuredContent.id, secondProfile.body.result.structuredContent.id, 'different accounts must have distinct stable profile IDs');
 
   const createdPost = await call({
     jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -131,6 +142,31 @@ try {
   const createdIdea = await call({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'create_idea', arguments: { title: 'MCP test idea', description: 'Test idea description' } } });
   assert.equal(createdIdea.body.result.structuredContent.idea.title, 'MCP test idea');
   assert.equal(db.snapshot.revision, 7, 'creating an idea must use the same canonical snapshot');
+
+  const idempotentArgs = { title: 'Idempotent idea', description: 'Same logical request', idempotency_key: 'idea-create-0001' };
+  const firstIdempotent = await call({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'create_idea', arguments: idempotentArgs } });
+  const revisionAfterFirst = db.snapshot.revision;
+  const retryIdempotent = await call({ jsonrpc: '2.0', id: 51, method: 'tools/call', params: { name: 'create_idea', arguments: idempotentArgs } });
+  assert.equal(retryIdempotent.body.result.structuredContent.idea.id, firstIdempotent.body.result.structuredContent.idea.id, 'a retry must return the original created record');
+  assert.equal(db.snapshot.revision, revisionAfterFirst, 'an idempotent retry must not write another snapshot revision');
+  const reusedKey = await call({ jsonrpc: '2.0', id: 52, method: 'tools/call', params: { name: 'create_idea', arguments: { ...idempotentArgs, title: 'Different payload' } } });
+  assert.equal(reusedKey.body.result.isError, true, 'reusing a key with different arguments must fail');
+
+  const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p6sAAAAASUVORK5CYII=';
+  const imageUpload = await call({ jsonrpc: '2.0', id: 53, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });
+  assert.equal(imageUpload.body.result.structuredContent.uploaded, true, 'a valid raster image should attach to an owned post');
+  const imageRetry = await call({ jsonrpc: '2.0', id: 54, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });
+  assert.equal(imageRetry.body.result.structuredContent.duplicate, true, 'uploading the same image twice must not create duplicate attachments');
+  assert.equal(JSON.parse(db.snapshot.payload).posts[0].mediaUrls.length, 2, 'one uploaded image is appended alongside the existing external image');
+  const spoofedImage = await call({ jsonrpc: '2.0', id: 55, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/svg+xml', image_base64: tinyPng } } });
+  assert.equal(spoofedImage.body.result.isError, true, 'SVG and unsupported MIME types must be rejected');
+  for (const [index, address] of ['127.0.0.1', '169.254.1.1', '100.64.0.1', '8.8.8.8', '2130706433'].entries()) {
+    const unsafeImageUrl = await call({
+      jsonrpc: '2.0', id: 56 + index, method: 'tools/call',
+      params: { name: 'create_post', arguments: { topic: `IP literal URL test ${address}`, media_urls: [`https://${address}/image.png`] } },
+    });
+    assert.equal(unsafeImageUrl.body.result.isError, true, `IPv4 literal image URL must be rejected: ${address}`);
+  }
 
 
   const secondToken = await createMcpToken(db, 84, 'second-account');
@@ -176,11 +212,12 @@ try {
   assert.equal(unsafeMedia.body.result.isError, true, 'non-HTTPS media URLs must be rejected');
   assert.equal(JSON.parse(db.snapshot.payload).posts.length, 1, 'rejected tool inputs must not mutate the account snapshot');
 
+  const revisionBeforeRace = db.snapshot.revision;
   db.forceRevisionChangeForUser = 42;
   const raced = await call({ jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'update_post', arguments: { post_id: saved.posts[0].id, updates: { topic: 'must not overwrite concurrent edit' } } } });
   assert.equal(raced.body.result.isError, true, 'a stale revision must be reported as a tool error');
   assert.match(raced.body.result.content[0].text, /REVISION_CONFLICT/);
-  assert.equal(db.snapshot.revision, 8, 'the concurrent revision must remain intact');
+  assert.equal(db.snapshot.revision, revisionBeforeRace + 1, 'the concurrent revision must remain intact');
 
   for (let index = 0; index < 44; index += 1) await call({ jsonrpc: '2.0', id: 100 + index, method: 'ping' });
   const limited = await call({ jsonrpc: '2.0', id: 99, method: 'ping' });
@@ -195,6 +232,7 @@ try {
   assert.equal(await revokeMcpToken(db, 42, created.id), true);
   const unauthorized = await call({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.equal(unauthorized.response.status, 401);
+  assert.match(unauthorized.response.headers.get('WWW-Authenticate') ?? '', /oauth-protected-resource\/mcp/, 'unauthenticated MCP requests must advertise OAuth resource metadata');
   console.log('MCP protocol discovery, per-account isolation, origin policy, tool errors, revision conflict, rate limiting, snapshot preservation and revocation checks passed.');
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });

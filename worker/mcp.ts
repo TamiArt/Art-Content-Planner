@@ -1,3 +1,5 @@
+import { authenticateOAuthAccessToken } from './oauth';
+
 type McpStatement = {
   bind(...values: unknown[]): McpStatement;
   first<T>(): Promise<T | null>;
@@ -98,6 +100,25 @@ export async function revokeMcpToken(db: McpDatabase, userId: number, id: string
 }
 
 const toolDefinitions = [
+  { name: 'upload_image', description: 'Upload a small raster image directly to a post or idea. Accepts base64 PNG, JPEG, WebP or GIF; SVG and files over 180 KiB are rejected. Image bytes are stored in the account snapshot as a data URL.', inputSchema: { type: 'object', required: ['target_type', 'target_id', 'mime_type', 'image_base64'], properties: { target_type: { type: 'string', enum: ['post', 'idea'] }, target_id: { type: 'string', minLength: 1, maxLength: 128 }, mime_type: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }, image_base64: { type: 'string', minLength: 16, maxLength: 245760 } }, additionalProperties: false } },
+  { name: 'list_paintings', description: 'List paintings from the connected account portfolio.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
+  { name: 'list_services', description: 'List artist services configured in the planner.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
+  { name: 'list_campaigns', description: 'List content campaigns; optionally filter by status.', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['draft', 'active', 'completed'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
+  {
+    name: 'get_profile',
+    description: 'Return the stable identity of the Art Content Planner account authenticated for this MCP connection.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, description: 'Stable opaque account identifier, unchanged across token refresh and reconnection.' },
+        email: { type: 'string', description: 'Email address associated with the connected planner account.' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    _meta: { 'openai/profile': true },
+  },
   {
     name: 'get_planner_overview',
     description: 'Get counts of posts, ideas, paintings, services and campaigns in the connected Art Content Planner account.',
@@ -125,6 +146,7 @@ const toolDefinitions = [
       required: ['topic'],
       properties: {
         topic: { type: 'string', minLength: 1, maxLength: 300 },
+        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
         idea: { type: 'string', maxLength: 10000 },
         caption: { type: 'string', maxLength: 20000 },
         visual_scenario: { type: 'string', maxLength: 10000 },
@@ -178,6 +200,7 @@ const toolDefinitions = [
       type: 'object', required: ['title'],
       properties: {
         title: { type: 'string', minLength: 1, maxLength: 300 },
+        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
         description: { type: 'string', maxLength: 10000 },
         tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
         images: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
@@ -197,11 +220,79 @@ const isDate = (value: unknown): value is string => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 
+const isSafeImageUrl = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+    const host = url.hostname.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+    if (host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
+        host === 'metadata.google.internal' || host === '169.254.169.254' ||
+        /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.)/.test(host) ||
+        host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
+    return true;
+  } catch { return false; }
+};
+
+const isSafeImageReference = (value: unknown): value is string =>
+  isSafeImageUrl(value) || (typeof value === 'string' &&
+    ['data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,', 'data:image/gif;base64,'].some((prefix) => value.startsWith(prefix)) && /^[A-Za-z0-9+/]+=*$/.test(value.slice(value.indexOf(',') + 1)) &&
+    value.length <= 245760);
+
 const isSafeImageList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.length <= 3 && value.every((item) =>
-    typeof item === 'string' && item.length <= 2048 && item.startsWith('https://') &&
-    (() => { try { return new URL(item).protocol === 'https:'; } catch { return false; } })(),
-  );
+  Array.isArray(value) && value.length <= 3 && value.every(isSafeImageReference);
+
+const decodeUploadedImage = (mimeType: unknown, encoded: unknown): string => {
+  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  if (typeof mimeType !== 'string' || !allowed.includes(mimeType)) throw new Error('Only PNG, JPEG, WebP and GIF images are accepted.');
+  if (typeof encoded !== 'string' || encoded.length < 16 || encoded.length > 245760 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+    throw new Error('image_base64 must be valid base64 and the image must not exceed 180 KiB.');
+  }
+  let binary: string;
+  try { binary = atob(encoded); } catch { throw new Error('Invalid base64 image data.'); }
+  if (binary.length === 0 || binary.length > 180 * 1024) throw new Error('Image must not exceed 180 KiB.');
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const starts = (...signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
+  const detected =
+    starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ? 'image/png' :
+    starts(0xff, 0xd8, 0xff) ? 'image/jpeg' :
+    starts(0x47, 0x49, 0x46, 0x38, 0x37, 0x61) || starts(0x47, 0x49, 0x46, 0x38, 0x39, 0x61) ? 'image/gif' :
+    starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 ? 'image/webp' : null;
+  if (detected !== mimeType) throw new Error('Image content does not match the declared MIME type.');
+  return `data:${mimeType};base64,${encoded}`;
+};
+
+const validateIdempotencyKey = (value: unknown): string | null => {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(value)) throw new Error('idempotency_key must be 8-128 characters using letters, numbers, dot, underscore, colon or hyphen.');
+  return value;
+};
+
+const stableJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (isObject(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  return JSON.stringify(value);
+};
+
+const idempotencyFingerprint = (args: Record<string, unknown>) => {
+  const { idempotency_key: _ignored, ...payload } = args;
+  return sha256(stableJson(payload));
+};
+
+const readIdempotency = async (data: Record<string, unknown>, tool: string, key: string, args: Record<string, unknown>) => {
+  const store = isObject(data.mcpIdempotency) ? data.mcpIdempotency : {};
+  const previous = store[`${tool}:${key}`];
+  if (!previous) return null;
+  if (!isObject(previous) || previous.fingerprint !== await idempotencyFingerprint(args)) throw new Error('IDEMPOTENCY_KEY_REUSED: this key was already used with different arguments.');
+  return previous.result ?? null;
+};
+
+const writeIdempotency = async (data: Record<string, unknown>, tool: string, key: string, args: Record<string, unknown>, result: unknown) => {
+  const store = isObject(data.mcpIdempotency) ? data.mcpIdempotency : {};
+  store[`${tool}:${key}`] = { fingerprint: await idempotencyFingerprint(args), result };
+  data.mcpIdempotency = Object.fromEntries(Object.entries(store).slice(-200));
+};
 
 const isTime = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -239,6 +330,44 @@ const saveSnapshot = async (db: McpDatabase, userId: number, row: SnapshotRow, d
 };
 
 const runTool = async (db: McpDatabase, userId: number, name: string, args: Record<string, unknown>) => {
+  if (name === 'upload_image') {
+    const targetType = args.target_type;
+    const targetId = typeof args.target_id === 'string' ? args.target_id : '';
+    if (!['post', 'idea'].includes(String(targetType)) || !targetId || targetId.length > 128) throw new Error('A valid target_type and target_id are required.');
+    const dataUrl = decodeUploadedImage(args.mime_type, args.image_base64);
+    const { row, data } = await readSnapshot(db, userId);
+    const collection = targetType === 'post' ? 'posts' : 'ideas';
+    const records = data[collection] as Record<string, unknown>[];
+    const target = records.find((record) => record.id === targetId);
+    if (!target) throw new Error(`Target ${String(targetType)} not found in this account.`);
+    const field = targetType === 'post' ? 'mediaUrls' : 'images';
+    const current = Array.isArray(target[field]) ? target[field] as string[] : [];
+    if (current.includes(dataUrl)) return { uploaded: false, duplicate: true, target_type: targetType, target_id: targetId };
+    if (current.length >= 3) throw new Error('A record can contain at most three images.');
+    const allRecords = [...(Array.isArray(data.posts) ? data.posts as Record<string, unknown>[] : []), ...(Array.isArray(data.ideas) ? data.ideas as Record<string, unknown>[] : [])];
+    const inlineBytes = allRecords.reduce((total, record) => {
+      const refs = [...(Array.isArray(record.mediaUrls) ? record.mediaUrls : []), ...(Array.isArray(record.images) ? record.images : [])];
+      return total + refs.reduce((sum: number, ref) => {
+        if (typeof ref !== 'string' || !ref.startsWith('data:image/')) return sum;
+        const encoded = ref.slice(ref.indexOf(',') + 1);
+        const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+        return sum + Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+      }, 0);
+    }, 0);
+    const uploadedBytes = atob(String(args.image_base64)).length;
+    if (inlineBytes + uploadedBytes > 512 * 1024) throw new Error('The account inline-image storage limit of 512 KiB has been reached. Remove unused uploaded images or use HTTPS image references.');
+    target[field] = [...current, dataUrl];
+    const saved = await saveSnapshot(db, userId, row, data);
+    return { uploaded: true, duplicate: false, target_type: targetType, target_id: targetId, mime_type: args.mime_type, size_bytes: atob(String(args.image_base64)).length, ...saved };
+  }
+  if (name === 'get_profile') {
+    const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first<{ email: string }>();
+    return {
+      id: `acp_profile_${await sha256(String(userId))}`,
+      ...(user?.email ? { email: user.email } : {}),
+    };
+  }
+
   if (name === 'get_planner_overview') {
     const { data } = await readSnapshot(db, userId);
     const count = (key: string) => Array.isArray(data[key]) ? (data[key] as unknown[]).length : 0;
@@ -264,6 +393,14 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     return posts.slice(0, limit);
   }
 
+  if (name === 'list_paintings' || name === 'list_services' || name === 'list_campaigns') {
+    const limit = readLimit(args.limit);
+    const { data } = await readSnapshot(db, userId);
+    const key = name === 'list_paintings' ? 'paintings' : name === 'list_services' ? 'services' : 'campaigns';
+    const rows = Array.isArray(data[key]) ? data[key] as Record<string, unknown>[] : [];
+    return (name === 'list_campaigns' && args.status ? rows.filter((item) => item.status === args.status) : rows).slice(0, limit);
+  }
+
   if (name === 'list_ideas') {
     const limit = readLimit(args.limit);
     const { data } = await readSnapshot(db, userId);
@@ -282,6 +419,11 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
     if (args.media_urls !== undefined && !isSafeImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
     const { row, data } = await readSnapshot(db, userId);
+    const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
+    if (idempotencyKey) {
+      const previous = await readIdempotency(data, name, idempotencyKey, args);
+      if (previous) return { ...(previous as Record<string, unknown>), revision: row.revision };
+    }
     const id = crypto.randomUUID();
     const post = {
       id, date: args.date ?? '', time: args.time ?? '12:00',
@@ -294,8 +436,10 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       aiResponse: args.caption ?? '', status: args.status ?? (args.date ? 'scheduled' : 'text-ready'),
     };
     (data.posts as unknown[]).push(post);
+    const result = { post };
+    if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
     const saved = await saveSnapshot(db, userId, row, data);
-    return { post, ...saved };
+    return { ...result, ...saved };
   }
 
   if (name === 'update_post') {
@@ -339,6 +483,11 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 30 || args.tags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('tags must contain up to 30 text values.');
     if (args.images !== undefined && !isSafeImageList(args.images)) throw new Error('images must contain up to three public HTTPS image URLs.');
     const { row, data } = await readSnapshot(db, userId);
+    const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
+    if (idempotencyKey) {
+      const previous = await readIdempotency(data, name, idempotencyKey, args);
+      if (previous) return previous;
+    }
     const idea = {
       id: crypto.randomUUID(), createdAt: new Date().toISOString(), title,
       description: args.description ?? '',
@@ -348,8 +497,10 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
       ...(args.planned_time ? { plannedTime: args.planned_time } : {}),
     };
     (data.ideas as unknown[]).unshift(idea);
+    const result = { idea };
+    if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
     const saved = await saveSnapshot(db, userId, row, data);
-    return { idea, ...saved };
+    return { ...result, ...saved };
   }
 
   throw new Error(`Unknown tool: ${name}`);
@@ -371,24 +522,51 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
 
   const authorization = request.headers.get('Authorization') ?? '';
   const token = /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : '';
-  if (token.length !== 51 || !token.startsWith('acp_mcp_')) return response({ error: 'Unauthorized' }, 401);
-  const tokenHash = await sha256(token);
-  const credential = await env.DB.prepare(
-    'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
-  ).bind(tokenHash).first<{ id: string; user_id: number }>();
-  if (!credential) return response({ error: 'Unauthorized' }, 401);
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const windowStart = new Date(now.getTime() - 60_000).toISOString();
-  const rateUpdate = await env.DB.prepare(`
-    UPDATE mcp_tokens
-    SET last_used_at = ?,
-        rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
-        rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
-    WHERE id = ? AND revoked_at IS NULL
-      AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
-  `).bind(nowIso, windowStart, windowStart, nowIso, credential.id, windowStart).run();
-  if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
+  const resource = new URL(request.url).origin + '/mcp';
+  const oauthIdentity = token.startsWith('acp_at_') ? await authenticateOAuthAccessToken(env.DB, token, resource) : null;
+  let userId: number;
+  let oauthScopes: string[] | null = null;
+  if (oauthIdentity) {
+    userId = oauthIdentity.userId;
+    oauthScopes = oauthIdentity.scopes;
+    const tokenHash = await sha256(token);
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const windowStart = new Date(now.getTime() - 60_000).toISOString();
+    const rateUpdate = await env.DB.prepare(`
+      UPDATE oauth_access_tokens
+      SET rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
+          rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
+      WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+        AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
+    `).bind(windowStart, windowStart, nowIso, tokenHash, now.getTime(), windowStart).run();
+    if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
+  } else {
+    const resourceMetadata = new URL(request.url).origin + '/.well-known/oauth-protected-resource/mcp';
+    const unauthorized = () => new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadata}"` },
+    });
+    if (token.length !== 51 || !token.startsWith('acp_mcp_')) return unauthorized();
+    const tokenHash = await sha256(token);
+    const credential = await env.DB.prepare(
+      'SELECT id, user_id FROM mcp_tokens WHERE token_hash = ? AND revoked_at IS NULL',
+    ).bind(tokenHash).first<{ id: string; user_id: number }>();
+    if (!credential) return unauthorized();
+    userId = credential.user_id;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const windowStart = new Date(now.getTime() - 60_000).toISOString();
+    const rateUpdate = await env.DB.prepare(`
+      UPDATE mcp_tokens
+      SET last_used_at = ?,
+          rate_window_count = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN 1 ELSE rate_window_count + 1 END,
+          rate_window_started_at = CASE WHEN rate_window_started_at IS NULL OR rate_window_started_at <= ? THEN ? ELSE rate_window_started_at END
+      WHERE id = ? AND revoked_at IS NULL
+        AND (rate_window_started_at IS NULL OR rate_window_started_at <= ? OR rate_window_count < 60)
+    `).bind(nowIso, windowStart, windowStart, nowIso, credential.id, windowStart).run();
+    if ((rateUpdate.meta?.changes ?? 0) !== 1) return response({ error: 'Rate limit exceeded. Retry in one minute.' }, 429);
+  }
 
   const accept = (request.headers.get('Accept') ?? '').toLowerCase();
   const acceptedTypes = accept.split(',').map((item) => item.split(';')[0].trim());
@@ -443,7 +621,7 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
     }
     if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
     if (message.method === 'tools/list') {
-      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions } });
+      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, _meta: { ...(('_meta' in tool && tool._meta) ? tool._meta : {}), securitySchemes: [{ type: 'oauth2', scopes: [['create_post', 'update_post', 'create_idea', 'upload_image'].includes(tool.name) ? 'planner:write' : 'planner:read'] }] } })) } });
     }
     if (message.method === 'tools/call') {
       const params = isObject(message.params) ? message.params : {};
@@ -452,7 +630,12 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
       if (!toolDefinitions.some((tool) => tool.name === name)) {
         return response(rpcError(id, -32602, 'Unknown tool.'));
       }
-      const result = await runTool(env.DB, credential.user_id, name, args);
+      const requiredScope = ['create_post', 'update_post', 'create_idea', 'upload_image'].includes(name) ? 'planner:write' : 'planner:read';
+      if (oauthScopes && !oauthScopes.includes(requiredScope)) {
+        const resourceMetadata = new URL(request.url).origin + '/.well-known/oauth-protected-resource/mcp';
+        return response({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: `Missing required scope: ${requiredScope}` }], _meta: { 'mcp/www_authenticate': [`Bearer resource_metadata="${resourceMetadata}", error="insufficient_scope", error_description="Reauthorize with ${requiredScope}"`] } } });
+      }
+      const result = await runTool(env.DB, userId, name, args);
       return response({ jsonrpc: '2.0', id, result: toolResult(result) });
     }
     return response(rpcError(id, -32601, `Method not found: ${message.method}`));

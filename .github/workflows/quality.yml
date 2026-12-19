@@ -23,11 +23,86 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test production deployment safety gate
+        run: python3 scripts/test-art-deploy.py
+
       - name: TypeScript typecheck
         run: npm run typecheck
 
       - name: Test data compatibility
         run: npm test
 
+      - name: Set up Python for browser regression
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Chromium for OAuth browser regression
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+
+      - name: Test OAuth login and cross-origin callback in Chromium
+        run: python scripts/test-oauth-browser.py
+
       - name: Build application
         run: npm run build
+
+      - name: Build Cloudflare Worker bundle
+        run: npm run build:worker
+
+      - name: Upload Worker bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: art-content-planner-worker-${{ github.sha }}
+          path: worker/dist/index.js
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy-worker:
+    name: Deploy production Worker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/mcp-capabilities-image-idempotency'
+    needs: quality
+    runs-on: ubuntu-latest
+    concurrency:
+      group: art-content-planner-production-worker
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Cloudflare Worker bundle
+        run: npm run build:worker
+
+      - name: Verify exact ART account, Worker and D1 binding before deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 scripts/verify-art-deploy.py
+
+      - name: Deploy verified Worker configuration
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.175.0'
+          command: deploy --config worker/wrangler.toml
+
+      - name: Verify exact ART binding after deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 scripts/verify-art-deploy.py
+
+      - name: Check live MCP OAuth discovery and anonymous rejection
+        run: |
+          python3 scripts/smoke-art-endpoint.py
