@@ -112,3 +112,9 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - Active production Worker version `7b61977d-9a09-498f-b569-741963ab52ab` (100% traffic) independently confirmed via the exact Cloudflare Worker API. Deployment ID `2e14eb39-9199-4ef0-8aab-5a097e64ef85`.
 - Live health, OAuth discovery, PKCE metadata, anonymous MCP HTTP 401: PASS. Previous authenticated two-account protocol smoke remains the 2026-12-18 evidence; no new production test records were needed for the deployment smoke.
 - No migration, cross-project resource access, or changes to main. Deployment permission blocker closed. Real external client sign-in, UI media preview and dependency advisory triage remain open.
+
+## 2026-12-19 — Browser OAuth form regression
+
+- User observed Chromium CSP `form-action 'self'` rejecting the post-login 302 to ChatGPT. Reproduced the exact CSP violation on the previous Worker handler using a synthetic account and two loopback origins.
+- Fix: successful/valid-error POST completes on ART with HTML 200 and a nonce-bound script initiating a new GET navigation; an escaped fallback link uses the already-validated redirect URI. GET errors retain regular 302. Login CSP remains self-only; completion CSP forbids forms and restricts scripts to the per-response nonce. No credential-bearing POST goes to the external origin.
+- Local Chromium regression PASS: wrong password stays on the login form; successful browser navigation returns state/issuer/code; callback receives GET, zero body bytes, no Referer, and PKCE code exchanges successfully. JavaScript-disabled fallback also passes. Existing OAuth protocol regression PASS. Both tests use synthetic data and in-memory SQLite only. Browser test is now a mandatory CI quality step before Worker deployment. No remote database data or schema changes.

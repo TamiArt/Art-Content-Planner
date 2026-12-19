@@ -29,9 +29,16 @@ const json = (data: unknown, status = 200, headers?: HeadersInit) => {
   h.set('Pragma', 'no-cache');
   return new Response(JSON.stringify(data), { status, headers: h });
 };
-const html = (body: string, status = 200) => new Response(body, {
+const html = (body: string, status = 200, navigationNonce?: string) => new Response(body, {
   status,
-  headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' },
+  headers: {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Pragma': 'no-cache',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action ${navigationNonce ? "'none'" : "'self'"}; base-uri 'none'; frame-ancestors 'none'${navigationNonce ? `; script-src 'nonce-${navigationNonce}'` : ''}`,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  },
 });
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 const randomToken = (bytes = 32) => {
@@ -91,13 +98,25 @@ const validateRedirectUri = (value: unknown) => {
   } catch { return false; }
 };
 
-const authErrorRedirect = (uri: string, state: string, issuer: string, error: string, description: string) => {
+// A cross-origin HTTP redirect in response to a form POST is blocked by
+// Chromium's CSP form-action 'self'. Finish the same-origin POST with a
+// fresh document, then navigate separately via a nonce-authorized script.
+// The external callback receives only OAuth response parameters, never form data.
+const returnToClient = (request: Request, target: URL): Response => {
+  if (request.method === 'GET') {
+    return new Response(null, { status: 302, headers: { Location: target.toString(), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  }
+  const nonce = randomToken(16);
+  return html(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Возврат в приложение</title><body style="margin:0;background:#f5f3f8;font:16px system-ui;color:#211d2b"><main style="max-width:440px;margin:8vh auto;padding:24px;background:white;border-radius:18px"><h1 style="font-size:24px">Возвращаемся в приложение</h1><p>Если переход не произошёл автоматически, нажми кнопку ниже.</p><a id="oauth-continue" href="${escapeHtml(target.toString())}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#6b4ca5;color:white;text-decoration:none;font-weight:600">Продолжить</a></main><script nonce="${nonce}">window.location.replace(document.getElementById('oauth-continue').href);</script></body></html>`, 200, nonce);
+};
+
+const authErrorRedirect = (request: Request, uri: string, state: string, issuer: string, error: string, description: string) => {
   const target = new URL(uri);
   target.searchParams.set('error', error);
   target.searchParams.set('error_description', description);
   if (state) target.searchParams.set('state', state);
   target.searchParams.set('iss', issuer);
-  return Response.redirect(target.toString(), 302);
+  return returnToClient(request, target);
 };
 
 async function pruneOAuthArtifacts(env: OAuthEnv) {
@@ -156,11 +175,11 @@ async function authorize(request: Request, env: OAuthEnv) {
   if (!safeRedirect(redirectUri, redirects)) return json({ error: 'invalid_request', error_description: 'redirect_uri is not registered' }, 400);
   if (params.get('response_type') !== 'code' || !state || state.length > 512 ||
       resource !== resourceFor(request) || challengeMethod !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) {
-    return authErrorRedirect(redirectUri, state, issuer, 'invalid_request', 'OAuth request must include state, the correct resource and PKCE S256.');
+    return authErrorRedirect(request, redirectUri, state, issuer, 'invalid_request', 'OAuth request must include state, the correct resource and PKCE S256.');
   }
   const scopes = parseScopes(params.get('scope') ?? 'planner:read planner:write offline_access');
   if (scopes.length === 0 || scopes.some((scope) => !allowedScopes.has(scope))) {
-    return authErrorRedirect(redirectUri, state, issuer, 'invalid_scope', 'Requested scope is not supported.');
+    return authErrorRedirect(request, redirectUri, state, issuer, 'invalid_scope', 'Requested scope is not supported.');
   }
   // Persist the resolved default scope through the consent form even if the client omitted scope.
   params.set('scope', scopes.join(' '));
@@ -197,7 +216,7 @@ async function authorize(request: Request, env: OAuthEnv) {
   target.searchParams.set('code', code);
   target.searchParams.set('state', state);
   target.searchParams.set('iss', issuer);
-  return Response.redirect(target.toString(), 302);
+  return returnToClient(request, target);
 }
 
 async function issueTokens(env: OAuthEnv, userId: number, clientId: string, resource: string, scope: string, allowRefresh: boolean, familyId = randomToken(16)) {

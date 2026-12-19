@@ -32,6 +32,19 @@ jobs:
       - name: Test data compatibility
         run: npm test
 
+      - name: Set up Python for browser regression
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Chromium for OAuth browser regression
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+
+      - name: Test OAuth login and cross-origin callback in Chromium
+        run: python scripts/test-oauth-browser.py
+
       - name: Build application
         run: npm run build
 

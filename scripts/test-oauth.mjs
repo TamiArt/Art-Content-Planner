@@ -18,6 +18,29 @@ const passwordHash = `${toHex(salt)}:${toHex(new Uint8Array(bits))}`;
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const digest = async (value) => new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
 
+// A browser POST must complete on the authorization origin before navigation.
+// Extract the fallback link also used by the nonce-authorized script.
+const browserCallback = async (response) => {
+  assert.equal(response.status, 200, 'POST must not redirect the password-bearing form');
+  assert.equal(response.headers.get('Location'), null);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+  const csp = response.headers.get('Content-Security-Policy') ?? '';
+  assert.match(csp, /form-action 'none'/);
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  const body = await response.text();
+  const nonce = csp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+  assert.ok(nonce, 'navigation script must use a CSP nonce');
+  assert.ok(body.includes(`<script nonce="${nonce}">`));
+  assert.match(body, /window\.location\.replace\(/);
+  assert.ok(!body.includes('<form'), 'callback document must not contain a form');
+  assert.ok(!body.includes(email) && !body.includes(password), 'credentials must not appear in callback document');
+  const href = body.match(/id="oauth-continue" href="([^"]+)"/)?.[1];
+  assert.ok(href, 'provide a fallback link for browsers without JavaScript');
+  return new URL(href.replaceAll('&amp;', '&'));
+};
+
 class OAuthDbStatement {
   constructor(db, query) { this.db = db; this.query = query.replace(/\s+/g, ' ').trim(); this.values = []; }
   bind(...values) { this.values = values; return this; }
@@ -145,6 +168,7 @@ try {
 
   const authPage = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${authParams}`), env);
   assert.equal(authPage.status, 200);
+  assert.match(authPage.headers.get('Content-Security-Policy'), /form-action 'self'/);
   const authorizationHtml = await authPage.text();
   assert.match(authorizationHtml, /Подключение Art Content Planner/);
   assert.match(authorizationHtml, /ChatGPT test/, 'the consent screen must identify the OAuth client requesting access');
@@ -156,14 +180,24 @@ try {
   assert.match(await defaultScopePage.text(), /name="scope" value="planner:read planner:write offline_access"/,
     'default scopes must survive the consent form when the client omits scope');
 
+  const invalidScope = new URLSearchParams(authParams);
+  invalidScope.set('scope', 'not-a-real-scope');
+  const invalidScopeGet = await handleOAuthRequest(new Request(`${base}/oauth/authorize?${invalidScope}`), env);
+  assert.equal(invalidScopeGet.status, 302, 'safe GET error redirects are retained');
+  assert.equal(new URL(invalidScopeGet.headers.get('Location')).searchParams.get('error'), 'invalid_scope');
+  const invalidScopePost = await handleOAuthRequest(new Request(`${base}/oauth/authorize`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: invalidScope.toString(),
+  }), env);
+  assert.equal((await browserCallback(invalidScopePost)).searchParams.get('error'), 'invalid_scope');
+
   authParams.set('email', email);
   authParams.set('password', password);
   authParams.set('consent', 'yes');
   const authorized = await handleOAuthRequest(new Request(`${base}/oauth/authorize`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: authParams.toString(),
   }), env);
-  assert.equal(authorized.status, 302);
-  const callback = new URL(authorized.headers.get('Location'));
+  const callback = await browserCallback(authorized);
+  assert.equal(callback.origin + callback.pathname, redirectUri);
   assert.equal(callback.searchParams.get('state'), 'state-value-123');
   assert.equal(callback.searchParams.get('iss'), base);
   const code = callback.searchParams.get('code');
@@ -224,7 +258,7 @@ try {
   const authorized2 = await handleOAuthRequest(new Request(`${base}/oauth/authorize`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: login2.toString(),
   }), env);
-  const code2 = new URL(authorized2.headers.get('Location')).searchParams.get('code');
+  const code2 = (await browserCallback(authorized2)).searchParams.get('code');
   const exchange2 = new URLSearchParams({ grant_type: 'authorization_code', client_id: client2.client_id, code: code2, redirect_uri: redirectUri, code_verifier: verifier2, resource });
   const response2 = await handleOAuthRequest(new Request(`${base}/oauth/token`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: exchange2.toString(),
