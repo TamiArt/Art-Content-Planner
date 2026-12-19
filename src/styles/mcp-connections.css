@@ -1,0 +1,235 @@
+/* Settings-only styles: keep long URLs, commands and token actions inside their card. */
+.mcp-connections {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.mcp-connections .mcp-panel {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1rem;
+  margin-top: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.mcp-connections .mcp-panel > h3,
+.mcp-connections .mcp-panel h4 {
+  margin: 0;
+  font-weight: 600;
+}
+
+.mcp-connections .mcp-oauth-panel {
+  background: var(--color-bg);
+}
+
+.mcp-connections .mcp-note,
+.mcp-connections .mcp-token-meta small {
+  font-size: 0.875rem;
+  color: var(--color-text-light);
+}
+
+.mcp-connections .mcp-config {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+.mcp-connections .mcp-config dt {
+  font-size: 0.8125rem;
+  color: var(--color-text-light);
+}
+
+.mcp-connections .mcp-config dd,
+.mcp-connections .mcp-field-label {
+  font-weight: 600;
+}
+
+.mcp-connections .mcp-value-row,
+.mcp-connections .mcp-actions,
+.mcp-connections .mcp-create-form,
+.mcp-connections .mcp-command-heading,
+.mcp-connections .mcp-token-row,
+.mcp-connections .mcp-token-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.mcp-connections .mcp-value,
+.mcp-connections .mcp-label-field,
+.mcp-connections .mcp-token-meta {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-connections .mcp-value {
+  display: block;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+}
+
+.mcp-connections .mcp-public-url {
+  color: var(--color-text);
+}
+
+.mcp-connections .mcp-masked-token {
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
+.mcp-connections .mcp-copy-control {
+  display: grid;
+  justify-items: start;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mcp-connections .mcp-copy-feedback:not(:empty) {
+  font-size: 0.75rem;
+  color: var(--color-text-light);
+  max-width: 16rem;
+}
+
+.mcp-connections .btn {
+  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: center;
+  text-align: center;
+}
+
+.mcp-connections .mcp-create-form {
+  align-items: flex-end;
+}
+
+.mcp-connections .mcp-label-field {
+  margin-bottom: 0;
+}
+
+.mcp-connections .mcp-secret-panel {
+  margin-top: 0;
+  border-color: #f1d391;
+  background: #fffbeb;
+}
+
+.mcp-connections .mcp-command-list,
+.mcp-connections .mcp-command,
+.mcp-connections .mcp-token-meta {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.mcp-connections .mcp-command-heading {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mcp-connections .mcp-command pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  font-size: 0.8125rem;
+}
+
+.mcp-connections .mcp-command code {
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+
+.mcp-connections .mcp-client-note {
+  border-top: 1px solid var(--color-border);
+  padding-top: 0.75rem;
+}
+
+.mcp-connections .mcp-client-note summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.mcp-connections .mcp-client-note p {
+  margin-top: 0.5rem;
+}
+
+.mcp-connections .mcp-token-list {
+  list-style: none;
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.mcp-connections .mcp-token-row {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-border);
+  align-items: center;
+}
+
+.mcp-connections .mcp-token-title {
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.mcp-connections .mcp-token-title strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-connections .mcp-token-status {
+  border-radius: 999px;
+  padding: 0.125rem 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.mcp-connections .mcp-active {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.mcp-connections .mcp-revoked {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+@media (max-width: 600px) {
+  .mcp-connections .mcp-panel {
+    padding: 0.75rem;
+  }
+
+  .mcp-connections .mcp-value-row,
+  .mcp-connections .mcp-create-form,
+  .mcp-connections .mcp-token-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mcp-connections .mcp-value,
+  .mcp-connections .mcp-label-field,
+  .mcp-connections .mcp-token-meta {
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .mcp-connections .mcp-actions {
+    width: 100%;
+  }
+}

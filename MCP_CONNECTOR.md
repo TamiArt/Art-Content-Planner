@@ -5,7 +5,7 @@
 - Configured target endpoint: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp` (live health, OAuth discovery and authenticated MCP verified on 2026-12-18).
 - Transport implementation: MCP Streamable HTTP, stateless JSON responses; supports JSON responses and protocol-version negotiation.
 - Authentication: legacy per-client Bearer tokens remain supported; ChatGPT custom MCP uses OAuth 2.1 with authorization code + PKCE S256.
-- Legacy token lifecycle: create, list metadata, revoke. Raw Bearer tokens are shown once; only their hashes are stored in D1.
+- Legacy token lifecycle: create, list metadata, revoke. A newly issued token is masked by default, may be explicitly revealed or copied while its one-time panel is open, and is discarded from UI state on dismissal. CLI previews use a placeholder rather than the secret. Only hashes are stored in D1.
 - Account isolation: token resolves to one user ID; every read/write uses that ID.
 - Writes: update the existing `user_data` snapshot using revision compare-and-swap. Other collections and `__syncDeleted` tombstones are preserved.
 - No external AI API is called by the MCP server.
@@ -97,6 +97,8 @@ Official Manus setup: https://manus.im/features/connectors and https://manus.im/
 The Worker now includes an OAuth authorization-server implementation for the ChatGPT custom MCP flow. The additive D1 migration `0003_mcp_oauth.sql` was applied to the verified ART CONTENT PLANNER database on 2026-12-17. The Worker is deployed and the OAuth protocol flow has passed a live test. A real connection from ChatGPT still requires a supported workspace and the user's consent.
 
 **Connection settings:**
+
+Settings → AI-подключения (MCP) lists the public OAuth URL and a copy button independently of legacy Bearer token creation. Select URL and OAuth; do not generate or paste a Bearer token for this flow. The CLI token section is separate. If a secret appears in a screenshot or chat, revoke it and create a replacement only if the CLI still needs it.
 - Connection: **URL**
 - Server URL: `https://art-content-planner-api.plantcare-tami.workers.dev/mcp`
 - Authentication: **OAuth**
