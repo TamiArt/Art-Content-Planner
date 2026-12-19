@@ -116,10 +116,11 @@ try {
   assert.equal(initialized.body.result.serverInfo.name, 'art-content-planner');
 
   const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_profile', 'get_planner_overview', 'list_posts', 'create_post', 'update_post', 'list_ideas', 'create_idea']);
+  assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), ['upload_image', 'list_paintings', 'list_services', 'list_campaigns', 'get_profile', 'get_planner_overview', 'list_posts', 'get_post', 'list_monthly_plans', 'create_post', 'create_monthly_plan', 'update_post', 'list_ideas', 'get_idea', 'create_idea', 'update_idea', 'convert_idea_to_post']);
   const profileDefinition = tools.body.result.tools.find((tool) => tool.name === 'get_profile');
   assert.equal(profileDefinition._meta['openai/profile'], true, 'ChatGPT profile metadata must identify the authenticated account tool');
   assert.deepEqual(profileDefinition._meta.securitySchemes[0], { type: 'oauth2', scopes: ['planner:read'] });
+  assert.deepEqual(tools.body.result.tools.find(tool => tool.name === 'create_monthly_plan')._meta.securitySchemes[0], { type: 'oauth2', scopes: ['planner:write'] });
   const writeDefinition = tools.body.result.tools.find((tool) => tool.name === 'create_post');
   assert.deepEqual(writeDefinition._meta.securitySchemes[0], { type: 'oauth2', scopes: ['planner:write'] });
   const profile = await call({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_profile', arguments: {} } });
@@ -152,7 +153,7 @@ try {
   const reusedKey = await call({ jsonrpc: '2.0', id: 52, method: 'tools/call', params: { name: 'create_idea', arguments: { ...idempotentArgs, title: 'Different payload' } } });
   assert.equal(reusedKey.body.result.isError, true, 'reusing a key with different arguments must fail');
 
-  const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p6sAAAAASUVORK5CYII=';
+  const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8AARGDiPwMAHfAD/aAzCYkAAAAASUVORK5CYII=';
   const imageUpload = await call({ jsonrpc: '2.0', id: 53, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });
   assert.equal(imageUpload.body.result.structuredContent.uploaded, true, 'a valid raster image should attach to an owned post');
   const imageRetry = await call({ jsonrpc: '2.0', id: 54, method: 'tools/call', params: { name: 'upload_image', arguments: { target_type: 'post', target_id: saved.posts[0].id, mime_type: 'image/png', image_base64: tinyPng } } });

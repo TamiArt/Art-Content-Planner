@@ -1,15 +1,7 @@
 // Core data types for Art Content Planner
 
-export type Platform = 'TikTok' | 'Instagram';
-
-export type Format =
-  | 'TikTok Video'
-  | 'TikTok Slideshow'
-  | 'Instagram Reels'
-  | 'Instagram Carousel'
-  | 'Instagram Post'
-  | 'Instagram Stories'
-  | 'Instagram Highlights';
+import type { Platform, Format } from './platforms';
+export type { Platform, Format } from './platforms';
 
 export type ContentGoal = 'reach' | 'engagement' | 'trust' | 'lead' | 'sale';
 
@@ -17,13 +9,8 @@ export type SourceType = 'painting' | 'service' | 'offer';
 
 export type FunnelStage = 'attraction' | 'retention' | 'trust' | 'conversion';
 
-export type PostStatus =
-  | 'idea'
-  | 'prompt-ready'
-  | 'text-ready'
-  | 'visual-ready'
-  | 'scheduled'
-  | 'published';
+import type { PostStatus } from './postStatus';
+export type { PostStatus } from './postStatus';
 
 export type ContentSeries =
   | 'interior-sketch-mistakes'
@@ -47,7 +34,7 @@ export type HookType =
 
 export interface Post {
   id: string;
-  date: string; // ISO date
+  date: string; // YYYY-MM-DD, empty for unscheduled drafts
   time: string; // HH:mm
   platform: Platform;
   format: Format;
@@ -65,7 +52,7 @@ export interface Post {
   cta: string;
   seoKeys: string[];
   lsiKeys: string[];
-  hashtags: string[]; // exactly 5
+  hashtags: string[]; // up to 5
   promptForAI?: string;
   aiResponse?: string;
   status: PostStatus;

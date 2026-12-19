@@ -7,7 +7,9 @@ export const buildPromptForPost = (post: Post, settings: AppSettings): string =>
   const platformContext =
     post.platform === 'TikTok'
       ? 'TikTok (короткое видео, динамичное, зацепляющее с первых секунд)'
-      : 'Instagram (визуальное, эстетичное, продуманное)';
+      : post.platform === 'Instagram' ? 'Instagram (визуальное, эстетичное, продуманное)'
+      : post.platform === 'VK' ? 'VK (публикации, клипы и общение с сообществом)'
+      : 'LinkedIn (профессиональный рассказ, полезные выводы, опыт)';
 
   const formatContext = getFormatContext(post.format);
   const goalContext = getGoalContext(post.goal);

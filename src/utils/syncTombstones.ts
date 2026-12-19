@@ -43,6 +43,8 @@ export const applySyncDeleted = (data: AppData, deleted: SyncDeleted): AppData =
   return {
     ...data,
     posts: data.posts.filter((item) => !posts.has(item.id)),
+    monthlyPlans: (data.monthlyPlans ?? []).map(plan=>({...plan,postIds:plan.postIds.filter(id=>!posts.has(id))})),
+    campaigns:(data.campaigns??[]).map(campaign=>({...campaign,postIds:(campaign.postIds??[]).filter(id=>!posts.has(id))})),
     ideas: data.ideas.filter((item) => !ideas.has(item.id)),
     paintings: data.paintings.filter((item) => !paintings.has(item.id)),
     services: data.services.filter((item) => !services.has(item.id)),

@@ -1,4 +1,15 @@
+import { DEFAULT_SETTINGS, type AppData, type Post } from '../src/types';
+import { commitMonthlyPlan } from '../src/utils/planner';
+import { isSafeImageUrl } from '../src/utils/mediaPolicy';
+import { POST_STATUSES, NEW_POST_STATUSES, isPostStatus, needsSchedule } from '../src/types/postStatus';
+import { httpsImageList, isRecordId, validateAccountMedia, validatePostCore, type RecordObject } from '../src/utils/recordPolicy';
+import { decodeRaster, MAX_MEDIA_COUNT, RASTER_MIME_TYPES } from '../src/utils/rasterMedia';
+import { requestIdentity, replayRequest, rememberRequest, compactIdempotency } from './mcp-idempotency';
+import { convertIdeaToPost } from '../src/utils/ideaConversion';
+import { isCalendarDate as isDate, isClockTime as isTime } from '../src/utils/date';
+import { PLATFORMS, FORMATS, formatsFor, isPlatform, isPlatformFormat } from '../src/types/platforms';
 import { authenticateOAuthAccessToken } from './oauth';
+import { validateToolInput } from './mcp-schema';
 
 type McpStatement = {
   bind(...values: unknown[]): McpStatement;
@@ -99,8 +110,34 @@ export async function revokeMcpToken(db: McpDatabase, userId: number, id: string
   return (result.meta?.changes ?? 0) > 0;
 }
 
+const idempotencyField = { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. The same key and arguments replay without applying a second write; use a new key for a new operation.' } as const;
+const postFields = {
+  topic: { type: 'string', minLength: 1, maxLength: 300 },
+  idea: { type: 'string', maxLength: 10000 },
+  caption: { type: 'string', maxLength: 20000 },
+  visual_scenario: { type: 'string', maxLength: 10000 },
+  date: { type: 'string', description: 'YYYY-MM-DD; omit to create an unscheduled draft' },
+  time: { type: 'string', description: 'HH:mm; defaults to 12:00' },
+  platform: { type: 'string', enum: PLATFORMS },
+  format: { type: 'string', enum: FORMATS },
+  status: { type: 'string', enum: NEW_POST_STATUSES },
+  hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+  media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
+  cta: { type: 'string', maxLength: 2000 },
+} as const;
+const expectedRevisionField = {type:'integer',minimum:1,description:'Optional revision from a read; reject stale changes.'} as const;
+const recordIdField = {type:'string',minLength:1,maxLength:256} as const;
+const pageFields = {limit:{type:'integer',minimum:1,maximum:100},offset:{type:'integer',minimum:0,maximum:100000}} as const;
+const ideaFields = {
+  title:{type:'string',minLength:1,maxLength:300},description:{type:'string',maxLength:10000},
+  tags:{type:'array',items:{type:'string'},maxItems:30},images:{type:'array',items:{type:'string',format:'uri'},maxItems:3},
+  planned_date:{type:'string'},planned_time:{type:'string'},platform:{type:'string',enum:PLATFORMS},
+  format:{type:'string',enum:FORMATS},
+} as const;
+const writeTools = new Set(['create_post', 'create_monthly_plan', 'update_post', 'create_idea', 'upload_image','update_idea','convert_idea_to_post']);
+
 const toolDefinitions = [
-  { name: 'upload_image', description: 'Upload a small raster image directly to a post or idea. Accepts base64 PNG, JPEG, WebP or GIF; SVG and files over 180 KiB are rejected. Image bytes are stored in the account snapshot as a data URL.', inputSchema: { type: 'object', required: ['target_type', 'target_id', 'mime_type', 'image_base64'], properties: { target_type: { type: 'string', enum: ['post', 'idea'] }, target_id: { type: 'string', minLength: 1, maxLength: 128 }, mime_type: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }, image_base64: { type: 'string', minLength: 16, maxLength: 245760 } }, additionalProperties: false } },
+  { name: 'upload_image', description: 'Upload a small raster image directly to a post or idea. Accepts base64 PNG, JPEG, WebP or GIF; SVG and files over 180 KiB are rejected. Image bytes are stored in the account snapshot as a data URL.', inputSchema: { type: 'object', required: ['target_type', 'target_id', 'mime_type', 'image_base64'], properties: { target_type: { type: 'string', enum: ['post', 'idea'] }, target_id: recordIdField, mime_type: { type: 'string', enum: RASTER_MIME_TYPES }, image_base64: { type: 'string', minLength: 16, maxLength: 245760 }, idempotency_key:idempotencyField }, additionalProperties: false } },
   { name: 'list_paintings', description: 'List paintings from the connected account portfolio.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   { name: 'list_services', description: 'List artist services configured in the planner.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   { name: 'list_campaigns', description: 'List content campaigns; optionally filter by status.', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['draft', 'active', 'completed'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
@@ -130,36 +167,37 @@ const toolDefinitions = [
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string' }, platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
+        status: { type: 'string', enum: POST_STATUSES }, platform: { type: 'string', enum: PLATFORMS },
         date_from: { type: 'string', description: 'Inclusive YYYY-MM-DD' },
         date_to: { type: 'string', description: 'Inclusive YYYY-MM-DD' },
-        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        ...pageFields, query:{type:'string',maxLength:300},
       },
       additionalProperties: false,
     },
   },
+  {name:'get_post',description:'Get one canonical publication by its stable ID, including caption, images, schedule, status and snapshot revision.',inputSchema:{type:'object',required:['post_id'],properties:{post_id:recordIdField},additionalProperties:false}},
+  {name:'list_monthly_plans',description:'Read monthly plans and their canonical post IDs. Filter by month; use offset and limit to paginate.',inputSchema:{type:'object',properties:{month:{type:'string'},...pageFields},additionalProperties:false}},
   {
     name: 'create_post',
-    description: 'Create a post draft or scheduled calendar entry in Art Content Planner.',
+    description: 'Create a post draft or scheduled calendar entry. Identical requests without a key are deduplicated; specify a new key to intentionally create another post.',
     inputSchema: {
       type: 'object',
       required: ['topic'],
-      properties: {
-        topic: { type: 'string', minLength: 1, maxLength: 300 },
-        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
-        idea: { type: 'string', maxLength: 10000 },
-        caption: { type: 'string', maxLength: 20000 },
-        visual_scenario: { type: 'string', maxLength: 10000 },
-        date: { type: 'string', description: 'YYYY-MM-DD; omit to create an unscheduled draft' },
-        time: { type: 'string', description: 'HH:mm; defaults to 12:00' },
-        platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
-        format: { type: 'string', enum: ['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'] },
-        status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'] },
-        hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
-        media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
-        cta: { type: 'string', maxLength: 2000 },
-      },
+      properties: { ...postFields, idempotency_key: idempotencyField },
       additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_monthly_plan',
+    description: 'After user approval, save up to 100 dated posts as a single monthly plan. Occupied date/time slots are skipped, never overwritten. Returns canonical post IDs; retry with the same idempotency key.',
+    inputSchema: { type: 'object', required: ['month', 'posts', 'idempotency_key'], additionalProperties: false,
+      properties: {
+        month: { type: 'string', description: 'YYYY-MM' },
+        idempotency_key: idempotencyField,
+        posts: { type: 'array', minItems: 1, maxItems: 100, items: {
+          type: 'object', required: ['topic', 'date', 'time'], properties: postFields, additionalProperties: false,
+        } },
+      },
     },
   },
   {
@@ -169,16 +207,16 @@ const toolDefinitions = [
       type: 'object',
       required: ['post_id', 'updates'],
       properties: {
-        post_id: { type: 'string' },
+        post_id: recordIdField, idempotency_key:idempotencyField, expected_revision:expectedRevisionField,
         updates: {
           type: 'object',
           properties: {
             topic: { type: 'string', maxLength: 300 }, idea: { type: 'string', maxLength: 10000 },
             caption: { type: 'string', maxLength: 20000 }, visual_scenario: { type: 'string', maxLength: 10000 },
-            date: { type: 'string' }, time: { type: 'string' },
-            status: { type: 'string', enum: ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'] },
-            platform: { type: 'string', enum: ['Instagram', 'TikTok'] },
-            format: { type: 'string' }, cta: { type: 'string', maxLength: 2000 },
+            date: { type: 'string', description: 'YYYY-MM-DD; empty string clears the date for a draft' }, time: { type: 'string' },
+            status: { type: 'string', enum: POST_STATUSES },
+            platform: { type: 'string', enum: PLATFORMS },
+            format: { type: 'string', enum: FORMATS }, cta: { type: 'string', maxLength: 2000 },
             hashtags: { type: 'array', items: { type: 'string' }, maxItems: 5 },
             media_urls: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3 },
           },
@@ -188,119 +226,64 @@ const toolDefinitions = [
       additionalProperties: false,
     },
   },
-  {
-    name: 'list_ideas',
-    description: 'List ideas from the Idea Bank.',
-    inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
-  },
-  {
-    name: 'create_idea',
-    description: 'Save a new idea to the Art Content Planner Idea Bank.',
-    inputSchema: {
-      type: 'object', required: ['title'],
-      properties: {
-        title: { type: 'string', minLength: 1, maxLength: 300 },
-        idempotency_key: { type: 'string', minLength: 8, maxLength: 128, description: 'Stable caller-generated key. A retry with the same key and arguments returns the original result.' },
-        description: { type: 'string', maxLength: 10000 },
-        tags: { type: 'array', items: { type: 'string' }, maxItems: 30 },
-        images: { type: 'array', items: { type: 'string', format: 'uri' }, maxItems: 3, description: 'Public HTTPS image URLs' },
-        planned_date: { type: 'string' }, planned_time: { type: 'string' },
-      },
-      additionalProperties: false,
-    },
-  },
+  {name:'list_ideas',description:'List ideas by search text, platform or conversion state; paginate with offset and limit.',
+    inputSchema:{type:'object',properties:{...pageFields,query:{type:'string',maxLength:300},platform:{type:'string',enum:PLATFORMS},converted:{type:'boolean'}},additionalProperties:false}},
+  {name:'get_idea',description:'Read one idea by stable ID and current revision.',inputSchema:{type:'object',required:['idea_id'],properties:{idea_id:recordIdField},additionalProperties:false}},
+  {name:'create_idea',description:'Save a new idea. Identical requests without a key are deduplicated; specify a new key for an intentionally separate idea.',
+    inputSchema:{type:'object',required:['title'],properties:{...ideaFields,idempotency_key:idempotencyField},additionalProperties:false}},
+  {name:'update_idea',description:'Update an existing idea by ID. Only supplied fields change; never creates a second record.',
+    inputSchema:{type:'object',required:['idea_id','updates'],properties:{idea_id:recordIdField,idempotency_key:idempotencyField,expected_revision:expectedRevisionField,updates:{type:'object',properties:ideaFields,additionalProperties:false}},additionalProperties:false}},
+  {name:'convert_idea_to_post',description:'Convert an idea to one linked canonical publication, or open/schedule its existing publication. Repeated calls cannot create another post.',
+    inputSchema:{type:'object',required:['idea_id','intent'],properties:{idea_id:recordIdField,intent:{type:'string',enum:['draft','scheduled']},date:{type:'string'},time:{type:'string'},idempotency_key:idempotencyField,expected_revision:expectedRevisionField},additionalProperties:false}},
+
 ] as const;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const isDate = (value: unknown): value is string => {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-};
-
-const isSafeImageUrl = (value: unknown): value is string => {
-  if (typeof value !== 'string' || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
-    const host = url.hostname.toLowerCase().replaceAll('[', '').replaceAll(']', '');
-    if (host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
-    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
-        host === 'metadata.google.internal' || host === '169.254.169.254' ||
-        /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.)/.test(host) ||
-        host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
-    return true;
-  } catch { return false; }
-};
-
-const isSafeImageReference = (value: unknown): value is string =>
-  isSafeImageUrl(value) || (typeof value === 'string' &&
-    ['data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,', 'data:image/gif;base64,'].some((prefix) => value.startsWith(prefix)) && /^[A-Za-z0-9+/]+=*$/.test(value.slice(value.indexOf(',') + 1)) &&
-    value.length <= 245760);
-
-const isSafeImageList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.length <= 3 && value.every(isSafeImageReference);
-
-const decodeUploadedImage = (mimeType: unknown, encoded: unknown): string => {
-  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-  if (typeof mimeType !== 'string' || !allowed.includes(mimeType)) throw new Error('Only PNG, JPEG, WebP and GIF images are accepted.');
-  if (typeof encoded !== 'string' || encoded.length < 16 || encoded.length > 245760 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
-    throw new Error('image_base64 must be valid base64 and the image must not exceed 180 KiB.');
-  }
-  let binary: string;
-  try { binary = atob(encoded); } catch { throw new Error('Invalid base64 image data.'); }
-  if (binary.length === 0 || binary.length > 180 * 1024) throw new Error('Image must not exceed 180 KiB.');
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  const starts = (...signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
-  const detected =
-    starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ? 'image/png' :
-    starts(0xff, 0xd8, 0xff) ? 'image/jpeg' :
-    starts(0x47, 0x49, 0x46, 0x38, 0x37, 0x61) || starts(0x47, 0x49, 0x46, 0x38, 0x39, 0x61) ? 'image/gif' :
-    starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 ? 'image/webp' : null;
-  if (detected !== mimeType) throw new Error('Image content does not match the declared MIME type.');
-  return `data:${mimeType};base64,${encoded}`;
-};
-
-const validateIdempotencyKey = (value: unknown): string | null => {
-  if (value === undefined) return null;
-  if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(value)) throw new Error('idempotency_key must be 8-128 characters using letters, numbers, dot, underscore, colon or hyphen.');
-  return value;
-};
-
-const stableJson = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  if (isObject(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
-  return JSON.stringify(value);
-};
-
-const idempotencyFingerprint = (args: Record<string, unknown>) => {
-  const { idempotency_key: _ignored, ...payload } = args;
-  return sha256(stableJson(payload));
-};
-
-const readIdempotency = async (data: Record<string, unknown>, tool: string, key: string, args: Record<string, unknown>) => {
-  const store = isObject(data.mcpIdempotency) ? data.mcpIdempotency : {};
-  const previous = store[`${tool}:${key}`];
-  if (!previous) return null;
-  if (!isObject(previous) || previous.fingerprint !== await idempotencyFingerprint(args)) throw new Error('IDEMPOTENCY_KEY_REUSED: this key was already used with different arguments.');
-  return previous.result ?? null;
-};
-
-const writeIdempotency = async (data: Record<string, unknown>, tool: string, key: string, args: Record<string, unknown>, result: unknown) => {
-  const store = isObject(data.mcpIdempotency) ? data.mcpIdempotency : {};
-  store[`${tool}:${key}`] = { fingerprint: await idempotencyFingerprint(args), result };
-  data.mcpIdempotency = Object.fromEntries(Object.entries(store).slice(-200));
-};
-
-const isTime = (value: unknown): value is string =>
-  typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
-
 const readLimit = (value: unknown): number => {
   if (value === undefined) return 50;
   if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 100) throw new Error('limit must be an integer from 1 to 100.');
   return Number(value);
+};
+
+const checkExpectedRevision=(args:RecordObject,revision:number)=>{
+  if(args.expected_revision!==undefined&&(!Number.isSafeInteger(args.expected_revision)||Number(args.expected_revision)<1||args.expected_revision!==revision))
+    throw new Error('REVISION_CONFLICT: refresh the record before editing.');
+};
+const page=(args:RecordObject,rows:RecordObject[])=>{
+  const limit=readLimit(args.limit),offset=args.offset??0;
+  if(!Number.isSafeInteger(offset)||Number(offset)<0||Number(offset)>100000)throw new Error('offset must be an integer from 0 to 100000.');
+  return rows.slice(Number(offset),Number(offset)+limit);
+};
+const matchesQuery=(args:RecordObject,fields:unknown[])=>{
+  if(args.query===undefined)return true;
+  if(typeof args.query!=='string'||args.query.length>300)throw new Error('query must be text up to 300 characters.');
+  const query=args.query.trim().toLocaleLowerCase();
+  return fields.some(value=>typeof value==='string'&&value.toLocaleLowerCase().includes(query));
+};
+const applyIdeaFields=(idea:RecordObject,fields:RecordObject,editing:boolean)=>{
+  const map:Record<string,string>={title:'title',description:'description',tags:'tags',images:'images',planned_date:'plannedDate',planned_time:'plannedTime',platform:'platform',format:'format'};
+  for(const [key,value] of Object.entries(fields)){
+    if(!editing&&key==='idempotency_key')continue;
+    if(!Object.hasOwn(map,key))throw new Error('Unsupported idea field: '+key);
+    if(key==='title'&&(typeof value!=='string'||!value.trim()||value.length>300))throw new Error('Invalid title.');
+    if(key==='description'&&(typeof value!=='string'||value.length>10000))throw new Error('Invalid description.');
+    if(key==='tags'&&(!Array.isArray(value)||value.length>30||value.some(tag=>typeof tag!=='string'||tag.length>100)))throw new Error('Invalid tags.');
+    if(key==='images'&&(!Array.isArray(value)||value.length>MAX_MEDIA_COUNT||new Set(value).size!==value.length||!value.every(v=>isSafeImageUrl(v)||(Array.isArray(idea.images)&&idea.images.includes(v)))))throw new Error('Use up to three unique HTTPS links or existing uploaded images.');
+    if(key==='planned_date'&&value!==''&&!isDate(value))throw new Error('Invalid planned date.');
+    if(key==='planned_time'&&value!==''&&!isTime(value))throw new Error('Invalid planned time.');
+    if(key==='platform'&&!isPlatform(value))throw new Error('Unsupported platform.');
+    if(key==='format'&&!FORMATS.includes(value as typeof FORMATS[number]))throw new Error('Unsupported format.');
+    idea[map[key]]=key==='title'?String(value).trim():value;
+  }
+  if(!idea.title)throw new Error('title is required.');
+  if(!editing||fields.platform!==undefined||fields.format!==undefined){
+    const platform=isPlatform(idea.platform)?idea.platform:'Instagram';
+    if(fields.format===undefined&&!isPlatformFormat(platform,idea.format))idea.format=formatsFor(platform)[0];
+    if(!isPlatformFormat(platform,idea.format))throw new Error('Unsupported format for platform.');
+    idea.platform=platform;
+  }
 };
 
 const toolResult = (value: unknown) => ({
@@ -320,6 +303,8 @@ const readSnapshot = async (db: McpDatabase, userId: number) => {
 const saveSnapshot = async (db: McpDatabase, userId: number, row: SnapshotRow, data: Record<string, unknown>) => {
   const updatedAt = new Date().toISOString();
   data.lastUpdated = updatedAt;
+  validateAccountMedia(data,JSON.parse(row.payload));
+  if(Object.hasOwn(data,'mcpIdempotency'))data.mcpIdempotency=compactIdempotency(data.mcpIdempotency);
   const payload = JSON.stringify(data);
   if (payload.length > 5_000_000) throw new Error('Planner data exceeds the allowed size.');
   const result = await db.prepare(
@@ -329,36 +314,54 @@ const saveSnapshot = async (db: McpDatabase, userId: number, row: SnapshotRow, d
   return { revision: row.revision + 1, updatedAt };
 };
 
+const buildPost = (args: Record<string, unknown>): Post => {
+  const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
+  if (!topic || topic.length > 300) throw new Error('topic is required and must be at most 300 characters.');
+  if (args.date !== undefined && args.date!=='' && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
+  if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
+  if (args.platform !== undefined && !isPlatform(args.platform)) throw new Error('Unsupported platform.');
+  for (const [key, max] of [['idea', 10000], ['caption', 20000], ['visual_scenario', 10000], ['cta', 2000]] as const) if (args[key] !== undefined && (typeof args[key] !== 'string' || args[key].length > max)) throw new Error(`${key} must be text within the allowed length.`);
+  const platform = isPlatform(args.platform) ? args.platform : 'Instagram';
+  const format = args.format ?? formatsFor(platform)[0];
+  if (!isPlatformFormat(platform, format)) throw new Error('Unsupported format for platform.');
+  if (args.status === 'scheduled' && !args.date) throw new Error('A scheduled post requires a date.');
+  if (args.status !== undefined && (typeof args.status !== 'string' || !isPostStatus(args.status) || args.status==='published')) throw new Error('Unsupported post status.');
+  if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
+  if (args.media_urls !== undefined && !httpsImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
+  const id = crypto.randomUUID();
+  return {
+    id, date: isDate(args.date) ? args.date : '', time: isTime(args.time) ? args.time : '12:00',
+    platform, format,
+    goal: 'engagement', funnelStage: 'trust', mainMetric: 'saves',
+    topic, idea: String(args.idea ?? ''), hookVariants: [], visualScenario: String(args.visual_scenario ?? ''),
+    textStructure: '', cta: String(args.cta ?? ''), seoKeys: [], lsiKeys: [],
+    hashtags: Array.isArray(args.hashtags) ? args.hashtags.slice(0, 5) : [],
+    mediaUrls: Array.isArray(args.media_urls) ? args.media_urls : [],
+    aiResponse: String(args.caption ?? ''), status: (args.status ?? (args.date ? 'scheduled' : 'text-ready')) as Post['status'],
+  };
+};
+
 const runTool = async (db: McpDatabase, userId: number, name: string, args: Record<string, unknown>) => {
   if (name === 'upload_image') {
-    const targetType = args.target_type;
-    const targetId = typeof args.target_id === 'string' ? args.target_id : '';
-    if (!['post', 'idea'].includes(String(targetType)) || !targetId || targetId.length > 128) throw new Error('A valid target_type and target_id are required.');
-    const dataUrl = decodeUploadedImage(args.mime_type, args.image_base64);
-    const { row, data } = await readSnapshot(db, userId);
-    const collection = targetType === 'post' ? 'posts' : 'ideas';
-    const records = data[collection] as Record<string, unknown>[];
-    const target = records.find((record) => record.id === targetId);
-    if (!target) throw new Error(`Target ${String(targetType)} not found in this account.`);
-    const field = targetType === 'post' ? 'mediaUrls' : 'images';
-    const current = Array.isArray(target[field]) ? target[field] as string[] : [];
-    if (current.includes(dataUrl)) return { uploaded: false, duplicate: true, target_type: targetType, target_id: targetId };
-    if (current.length >= 3) throw new Error('A record can contain at most three images.');
-    const allRecords = [...(Array.isArray(data.posts) ? data.posts as Record<string, unknown>[] : []), ...(Array.isArray(data.ideas) ? data.ideas as Record<string, unknown>[] : [])];
-    const inlineBytes = allRecords.reduce((total, record) => {
-      const refs = [...(Array.isArray(record.mediaUrls) ? record.mediaUrls : []), ...(Array.isArray(record.images) ? record.images : [])];
-      return total + refs.reduce((sum: number, ref) => {
-        if (typeof ref !== 'string' || !ref.startsWith('data:image/')) return sum;
-        const encoded = ref.slice(ref.indexOf(',') + 1);
-        const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
-        return sum + Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
-      }, 0);
-    }, 0);
-    const uploadedBytes = atob(String(args.image_base64)).length;
-    if (inlineBytes + uploadedBytes > 512 * 1024) throw new Error('The account inline-image storage limit of 512 KiB has been reached. Remove unused uploaded images or use HTTPS image references.');
-    target[field] = [...current, dataUrl];
-    const saved = await saveSnapshot(db, userId, row, data);
-    return { uploaded: true, duplicate: false, target_type: targetType, target_id: targetId, mime_type: args.mime_type, size_bytes: atob(String(args.image_base64)).length, ...saved };
+    const targetType=args.target_type;
+    if((targetType!=='post'&&targetType!=='idea')||!isRecordId(args.target_id))throw new Error('A valid target_type and target_id are required.');
+    const image=decodeRaster(args.mime_type,args.image_base64);
+    const {row,data}=await readSnapshot(db,userId);
+    const identity=await requestIdentity(name,args);
+    const replay=replayRequest(data,identity,row.revision);
+    const collection=targetType==='post'?'posts':'ideas';
+    const target=(data[collection] as RecordObject[]).find(r=>r.id===args.target_id);
+    if(!target)throw new Error('Target not found in this account.');
+    const field=targetType==='post'?'mediaUrls':'images';
+    const current=Array.isArray(target[field])?target[field] as string[]:[];
+    const duplicate=current.includes(image.url);
+    if(replay)return {...replay,uploaded:false,duplicate,removed:!duplicate};
+    if(!duplicate&&current.length>=MAX_MEDIA_COUNT)throw new Error('A record can contain at most three images.');
+    const result={uploaded:!duplicate,duplicate,target_type:targetType,target_id:args.target_id,mime_type:args.mime_type,size_bytes:image.bytes};
+    if(duplicate&&!identity)return {...result,revision:row.revision};
+    if(!duplicate)target[field]=[...current,image.url];
+    rememberRequest(data,identity,result);
+    return {...result,...await saveSnapshot(db,userId,row,data)};
   }
   if (name === 'get_profile') {
     const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first<{ email: string }>();
@@ -381,16 +384,19 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
   if (name === 'list_posts') {
     if (args.date_from !== undefined && !isDate(args.date_from)) throw new Error('date_from must use YYYY-MM-DD.');
     if (args.date_to !== undefined && !isDate(args.date_to)) throw new Error('date_to must use YYYY-MM-DD.');
-    if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
-    const limit = readLimit(args.limit);
+    if (args.platform !== undefined && !isPlatform(args.platform)) throw new Error('Unsupported platform.');
+    if(args.status!==undefined&&!isPostStatus(args.status))throw new Error('Unsupported status.');
+    if(args.date_from&&args.date_to&&String(args.date_from)>String(args.date_to))throw new Error('Invalid date range.');
+    if(args.query!==undefined)matchesQuery(args,[]);
     const { data } = await readSnapshot(db, userId);
     const posts = (data.posts as Record<string, unknown>[])
+      .filter(post=>matchesQuery(args,[post.topic,post.idea,post.aiResponse]))
       .filter((post) => !args.status || post.status === args.status)
       .filter((post) => !args.platform || post.platform === args.platform)
-      .filter((post) => !args.date_from || (typeof post.date === 'string' && post.date >= String(args.date_from)))
-      .filter((post) => !args.date_to || (typeof post.date === 'string' && post.date <= String(args.date_to)))
-      .sort((a, b) => `${a.date ?? ''} ${a.time ?? ''}`.localeCompare(`${b.date ?? ''} ${b.time ?? ''}`));
-    return posts.slice(0, limit);
+      .filter((post) => !args.date_from || (isDate(post.date) && post.date >= String(args.date_from)))
+      .filter((post) => !args.date_to || (isDate(post.date) && post.date <= String(args.date_to)))
+      .sort((a, b) => `${a.date ?? ''} ${a.time ?? ''}`.localeCompare(`${b.date ?? ''} ${b.time ?? ''}`)||String(a.id).localeCompare(String(b.id)));
+    return page(args,posts);
   }
 
   if (name === 'list_paintings' || name === 'list_services' || name === 'list_campaigns') {
@@ -401,55 +407,82 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     return (name === 'list_campaigns' && args.status ? rows.filter((item) => item.status === args.status) : rows).slice(0, limit);
   }
 
-  if (name === 'list_ideas') {
-    const limit = readLimit(args.limit);
-    const { data } = await readSnapshot(db, userId);
-    return (data.ideas as unknown[]).slice(0, limit);
+  if(name==='get_post'||name==='get_idea'){
+    const post=name==='get_post',id=args[post?'post_id':'idea_id'];
+    if(!isRecordId(id))throw new Error('A valid ID is required.');
+    const {row,data}=await readSnapshot(db,userId);
+    const item=(data[post?'posts':'ideas'] as RecordObject[]).find(record=>record.id===id);
+    if(!item)throw new Error('Record not found in this account.');
+    return {[post?'post':'idea']:item,revision:row.revision};
+  }
+  if(name==='list_monthly_plans'){
+    if(args.month!==undefined&&(typeof args.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(args.month)))throw new Error('month must use YYYY-MM.');
+    const {data}=await readSnapshot(db,userId);
+    const plans=(Array.isArray(data.monthlyPlans)?data.monthlyPlans as RecordObject[]:[]).filter(p=>args.month===undefined||p.month===args.month)
+      .sort((a,b)=>String(a.month).localeCompare(String(b.month))||String(a.id).localeCompare(String(b.id)));
+    return page(args,plans);
+  }
+  if(name==='list_ideas'){
+    if(args.platform!==undefined&&!isPlatform(args.platform))throw new Error('Unsupported platform.');
+    if(args.converted!==undefined&&typeof args.converted!=='boolean')throw new Error('converted must be boolean.');
+    if(args.query!==undefined)matchesQuery(args,[]);
+    const {data}=await readSnapshot(db,userId);
+    return page(args,(data.ideas as RecordObject[]).filter(i=>matchesQuery(args,[i.title,i.description,...(Array.isArray(i.tags)?i.tags:[])]))
+      .filter(i=>args.platform===undefined||i.platform===args.platform)
+      .filter(i=>args.converted===undefined||Boolean(i.convertedToPostId)===args.converted));
   }
 
   if (name === 'create_post') {
-    const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
-    if (!topic || topic.length > 300) throw new Error('topic is required and must be at most 300 characters.');
-    if (args.date !== undefined && !isDate(args.date)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
-    if (args.time !== undefined && !isTime(args.time)) throw new Error('time must use HH:mm.');
-    if (args.platform !== undefined && !['Instagram', 'TikTok'].includes(String(args.platform))) throw new Error('Unsupported platform.');
-    for (const [key, max] of [['idea', 10000], ['caption', 20000], ['visual_scenario', 10000], ['cta', 2000]] as const) if (args[key] !== undefined && (typeof args[key] !== 'string' || args[key].length > max)) throw new Error(`${key} must be text within the allowed length.`);
-    if (args.format !== undefined && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow'].includes(String(args.format))) throw new Error('Unsupported post format.');
-    if (args.status !== undefined && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled'].includes(String(args.status))) throw new Error('Unsupported post status.');
-    if (args.hashtags !== undefined && (!Array.isArray(args.hashtags) || args.hashtags.length > 5 || args.hashtags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
-    if (args.media_urls !== undefined && !isSafeImageList(args.media_urls)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
+    const post = buildPost(args);
     const { row, data } = await readSnapshot(db, userId);
-    const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
-    if (idempotencyKey) {
-      const previous = await readIdempotency(data, name, idempotencyKey, args);
-      if (previous) return { ...(previous as Record<string, unknown>), revision: row.revision };
-    }
-    const id = crypto.randomUUID();
-    const post = {
-      id, date: args.date ?? '', time: args.time ?? '12:00',
-      platform: args.platform ?? 'Instagram', format: args.format ?? 'Instagram Post',
-      goal: 'engagement', funnelStage: 'trust', mainMetric: 'saves',
-      topic, idea: args.idea ?? '', hookVariants: [], visualScenario: args.visual_scenario ?? '',
-      textStructure: '', cta: args.cta ?? '', seoKeys: [], lsiKeys: [],
-      hashtags: Array.isArray(args.hashtags) ? args.hashtags.slice(0, 5) : [],
-      mediaUrls: Array.isArray(args.media_urls) ? args.media_urls : [],
-      aiResponse: args.caption ?? '', status: args.status ?? (args.date ? 'scheduled' : 'text-ready'),
-    };
+    const identity=await requestIdentity(name,args,true);
+    const previous=replayRequest(data,identity,row.revision);
+    if(previous)return previous;
     (data.posts as unknown[]).push(post);
     const result = { post };
-    if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
+    rememberRequest(data,identity,result);
     const saved = await saveSnapshot(db, userId, row, data);
     return { ...result, ...saved };
   }
 
+  if (name === 'create_monthly_plan') {
+    const month = args.month;
+    const identity = await requestIdentity(name,args);
+    if (!identity || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('A valid YYYY-MM month and idempotency_key are required.');
+    if (!Array.isArray(args.posts) || args.posts.length < 1 || args.posts.length > 100) throw new Error('posts must contain one to 100 entries.');
+    const preview = args.posts.map((entry: unknown) => {
+      if (!isObject(entry) || !isDate(entry.date) || !entry.date.startsWith(month + '-') || !isTime(entry.time)) throw new Error('Each post requires a valid date in the selected month and time.');
+      if (Object.keys(entry).some(field => !Object.hasOwn(postFields, field))) throw new Error('Unsupported post field.');
+      if (entry.media_urls !== undefined && (!Array.isArray(entry.media_urls) || !entry.media_urls.every(isSafeImageUrl))) throw new Error('Use public HTTPS image URLs (upload raster files separately).');
+      return buildPost(entry);
+    });
+    const { row, data } = await readSnapshot(db, userId);
+    const previous = replayRequest(data,identity,row.revision);
+    if(previous)return previous;
+    const snapshot = { ...data, monthlyPlans: Array.isArray(data.monthlyPlans) ? data.monthlyPlans : [] } as unknown as AppData;
+    const plan = { id: crypto.randomUUID(), month, createdAt: new Date().toISOString(),
+      settings: snapshot.settings?.generator ?? DEFAULT_SETTINGS.generator, postIds: [] };
+    const next = commitMonthlyPlan(snapshot, plan, preview);
+    const savedPlan = next.monthlyPlans.find(p => p.id === plan.id);
+    const postIds = savedPlan?.postIds ?? [];
+    const result = { month, plan_id: savedPlan?.id ?? null, post_ids: postIds, created: postIds.length, skipped: preview.length - postIds.length };
+    Object.assign(data, { posts: next.posts, monthlyPlans: next.monthlyPlans });
+    rememberRequest(data,identity,result);
+    return { ...result, ...await saveSnapshot(db, userId, row, data) };
+  }
+
   if (name === 'update_post') {
-    const postId = typeof args.post_id === 'string' ? args.post_id : '';
+    const postId = isRecordId(args.post_id) ? args.post_id : '';
     if (!postId || !isObject(args.updates) || Object.keys(args.updates).length === 0) throw new Error('post_id and a non-empty updates object are required.');
     const updates = args.updates;
     const { row, data } = await readSnapshot(db, userId);
+    const identity=await requestIdentity(name,args);
+    const replay=replayRequest(data,identity,row.revision);if(replay)return replay;
+    checkExpectedRevision(args,row.revision);
     const posts = data.posts as Record<string, unknown>[];
     const post = posts.find((item) => item.id === postId);
     if (!post) throw new Error('Post not found.');
+    const original={...post};
     const fieldMap: Record<string, string> = {
       topic: 'topic', idea: 'idea', caption: 'aiResponse', visual_scenario: 'visualScenario',
       date: 'date', time: 'time', status: 'status', platform: 'platform',
@@ -457,50 +490,68 @@ const runTool = async (db: McpDatabase, userId: number, name: string, args: Reco
     };
     for (const [key, value] of Object.entries(updates)) {
       const field = fieldMap[key];
-      if (!field) throw new Error(`Unsupported update field: ${key}`);
-      if (key === 'date' && !isDate(value)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
+      if (!Object.hasOwn(fieldMap,key)) throw new Error(`Unsupported update field: ${key}`);
+      if (key === 'date' && value !== '' && !isDate(value)) throw new Error('date must use a real calendar date in YYYY-MM-DD format.');
       if (key === 'time' && !isTime(value)) throw new Error('time must use HH:mm.');
       if (key === 'topic' && (typeof value !== 'string' || !value.trim() || value.length > 300)) throw new Error('topic must be a non-empty string of at most 300 characters.');
-      if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > 20000)) throw new Error(`${key} must be text within the allowed length.`);
+      if (['idea', 'caption', 'visual_scenario', 'cta'].includes(key) && (typeof value !== 'string' || value.length > (key==='caption'?20000:key==='cta'?2000:10000))) throw new Error(`${key} must be text within the allowed length.`);
       if (key === 'hashtags' && (!Array.isArray(value) || value.length > 5 || value.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('hashtags must contain up to five text values.');
-      if (key === 'media_urls' && !isSafeImageList(value)) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
-      if (key === 'status' && !['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'].includes(String(value))) throw new Error('Unsupported post status.');
-      if (key === 'platform' && !['Instagram', 'TikTok'].includes(String(value))) throw new Error('Unsupported platform.');
-      if (key === 'format' && !['Instagram Post', 'Instagram Carousel', 'Instagram Reels', 'Instagram Stories', 'TikTok Video', 'TikTok Slideshow', 'Instagram Highlights'].includes(String(value))) throw new Error('Unsupported post format.');
+      if (key === 'media_urls' && (!Array.isArray(value)||value.length>MAX_MEDIA_COUNT||new Set(value).size!==value.length||!value.every(v=>isSafeImageUrl(v)||(Array.isArray(post.mediaUrls)&&post.mediaUrls.includes(v))))) throw new Error('media_urls must contain up to three public HTTPS image URLs.');
+      if (key === 'status' && !isPostStatus(value)) throw new Error('Unsupported post status.');
+      if (key === 'platform' && !isPlatform(value)) throw new Error('Unsupported platform.');
+      if (key === 'format' && !FORMATS.includes(value as typeof FORMATS[number])) throw new Error('Unsupported post format.');
       post[field] = value;
     }
-    if ((Object.prototype.hasOwnProperty.call(updates, 'date') || Object.prototype.hasOwnProperty.call(updates, 'time')) && !Object.prototype.hasOwnProperty.call(updates, 'status')) post.status = 'scheduled';
+    if (updates.platform !== undefined || updates.format !== undefined) {
+      if (!isPlatform(post.platform)) throw new Error('Unsupported platform.');
+      if (updates.format === undefined && !isPlatformFormat(post.platform, post.format)) post.format = formatsFor(post.platform)[0];
+      if (!isPlatformFormat(post.platform, post.format)) throw new Error('Unsupported format for platform.');
+    }
+    if (updates.status === undefined && updates.date !== undefined) {
+      if (updates.date === '' && post.status === 'scheduled') post.status = 'text-ready';
+      // Date/time and preparation status are independent. Explicit status schedules a draft.
+    }
+    if ((updates.status!==undefined||updates.date!==undefined||updates.time!==undefined)&&needsSchedule(post.status) && (!isDate(post.date) || !isTime(post.time))) {
+      throw new Error('Scheduled and published posts require a valid date and time.');
+    }
+    validatePostCore(post,original);
+    if(JSON.stringify(post)===JSON.stringify(original)&&!identity)return {post,revision:row.revision};
+    rememberRequest(data,identity,{post});
     const saved = await saveSnapshot(db, userId, row, data);
     return { post, ...saved };
   }
 
-  if (name === 'create_idea') {
-    const title = typeof args.title === 'string' ? args.title.trim() : '';
-    if (!title || title.length > 300) throw new Error('title is required and must be at most 300 characters.');
-    if (args.description !== undefined && (typeof args.description !== 'string' || args.description.length > 10000)) throw new Error('description must be text within the allowed length.');
-    if (args.planned_date !== undefined && !isDate(args.planned_date)) throw new Error('planned_date must use a real calendar date in YYYY-MM-DD format.');
-    if (args.planned_time !== undefined && !isTime(args.planned_time)) throw new Error('planned_time must use HH:mm.');
-    if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 30 || args.tags.some((tag) => typeof tag !== 'string' || tag.length > 100))) throw new Error('tags must contain up to 30 text values.');
-    if (args.images !== undefined && !isSafeImageList(args.images)) throw new Error('images must contain up to three public HTTPS image URLs.');
-    const { row, data } = await readSnapshot(db, userId);
-    const idempotencyKey = validateIdempotencyKey(args.idempotency_key);
-    if (idempotencyKey) {
-      const previous = await readIdempotency(data, name, idempotencyKey, args);
-      if (previous) return previous;
-    }
-    const idea = {
-      id: crypto.randomUUID(), createdAt: new Date().toISOString(), title,
-      description: args.description ?? '',
-      tags: Array.isArray(args.tags) ? args.tags.slice(0, 30) : [],
-      ...(Array.isArray(args.images) ? { images: args.images } : {}),
-      ...(args.planned_date ? { plannedDate: args.planned_date } : {}),
-      ...(args.planned_time ? { plannedTime: args.planned_time } : {}),
-    };
-    (data.ideas as unknown[]).unshift(idea);
-    const result = { idea };
-    if (idempotencyKey) await writeIdempotency(data, name, idempotencyKey, args, result);
-    const saved = await saveSnapshot(db, userId, row, data);
-    return { ...result, ...saved };
+  if (name==='create_idea'||name==='update_idea'){
+    const {row,data}=await readSnapshot(db,userId);
+    const identity=await requestIdentity(name,args,name==='create_idea');
+    const replay=replayRequest(data,identity,row.revision);if(replay)return replay;
+    checkExpectedRevision(args,row.revision);
+    const ideas=data.ideas as RecordObject[];
+    const editing=name==='update_idea';
+    const idea=editing?ideas.find(item=>item.id===args.idea_id):{id:crypto.randomUUID(),createdAt:new Date().toISOString(),title:'',description:'',tags:[]};
+    if(!idea)throw new Error('Idea not found.');
+    const fields=editing?args.updates:args;
+    if(!isObject(fields)||!Object.keys(fields).length)throw new Error('Idea fields are required.');
+    const original={...idea};
+    applyIdeaFields(idea,fields,editing);
+    if(!editing)ideas.unshift(idea);
+    if(editing&&JSON.stringify(idea)===JSON.stringify(original)&&!identity)return {idea,revision:row.revision};
+    rememberRequest(data,identity,{idea});
+    return {idea,...await saveSnapshot(db,userId,row,data)};
+  }
+  if(name==='convert_idea_to_post'){
+    if(!isRecordId(args.idea_id)||(args.intent!=='draft'&&args.intent!=='scheduled')||
+      (args.date!==undefined&&!isDate(args.date))||(args.time!==undefined&&!isTime(args.time)))throw new Error('Invalid idea conversion arguments.');
+    const {row,data}=await readSnapshot(db,userId);
+    const identity=await requestIdentity(name,args);
+    const replay=replayRequest(data,identity,row.revision);if(replay)return replay;
+    checkExpectedRevision(args,row.revision);
+    const converted=convertIdeaToPost(data as unknown as AppData,args.idea_id,args.intent,args.date as string|undefined,args.time as string|undefined);
+    const result={post:converted.post,created:converted.created};
+    if(converted.data===(data as unknown as AppData)&&!identity)return {...result,revision:row.revision};
+    Object.assign(data,converted.data);
+    rememberRequest(data,identity,result);
+    return {...result,...await saveSnapshot(db,userId,row,data)};
   }
 
   throw new Error(`Unknown tool: ${name}`);
@@ -614,27 +665,30 @@ export async function handleMcpRequest(request: Request, env: McpEnv): Promise<R
         result: {
           protocolVersion: negotiatedVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'art-content-planner', title: 'Art Content Planner', version: '1.0.0' },
-          instructions: 'Manage the authenticated user’s Art Content Planner content. Writes update the existing account snapshot. Use list tools before modifying existing records.',
+          serverInfo: { name: 'art-content-planner', title: 'Art Content Planner', version: '1.1.0' },
+          instructions: 'Manage the authenticated user’s Art Content Planner content. Writes update the existing account snapshot. Use get_post/get_idea before editing existing records. Provide a stable idempotency key for writes and expected_revision for edits; get fresh data before changing fields.',
         },
       }, 200, negotiatedVersion);
     }
     if (message.method === 'ping') return response({ jsonrpc: '2.0', id, result: {} });
     if (message.method === 'tools/list') {
-      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, _meta: { ...(('_meta' in tool && tool._meta) ? tool._meta : {}), securitySchemes: [{ type: 'oauth2', scopes: [['create_post', 'update_post', 'create_idea', 'upload_image'].includes(tool.name) ? 'planner:write' : 'planner:read'] }] } })) } });
+      return response({ jsonrpc: '2.0', id, result: { tools: toolDefinitions.map((tool) => ({ ...tool, annotations:{readOnlyHint:!writeTools.has(tool.name),destructiveHint:['update_post','update_idea'].includes(tool.name),idempotentHint:!['update_post','update_idea','convert_idea_to_post'].includes(tool.name),openWorldHint:false}, _meta: { ...(('_meta' in tool && tool._meta) ? tool._meta : {}), securitySchemes: [{ type: 'oauth2', scopes: [writeTools.has(tool.name) ? 'planner:write' : 'planner:read'] }] } })) } });
     }
     if (message.method === 'tools/call') {
       const params = isObject(message.params) ? message.params : {};
       const name = String(params.name ?? '');
-      const args = isObject(params.arguments) ? params.arguments : {};
-      if (!toolDefinitions.some((tool) => tool.name === name)) {
+      const args = params.arguments===undefined?{}:params.arguments;
+      const definition=toolDefinitions.find(tool=>tool.name===name);
+      if (!definition) {
         return response(rpcError(id, -32602, 'Unknown tool.'));
       }
-      const requiredScope = ['create_post', 'update_post', 'create_idea', 'upload_image'].includes(name) ? 'planner:write' : 'planner:read';
+      const requiredScope = writeTools.has(name) ? 'planner:write' : 'planner:read';
       if (oauthScopes && !oauthScopes.includes(requiredScope)) {
         const resourceMetadata = new URL(request.url).origin + '/.well-known/oauth-protected-resource/mcp';
         return response({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: `Missing required scope: ${requiredScope}` }], _meta: { 'mcp/www_authenticate': [`Bearer resource_metadata="${resourceMetadata}", error="insufficient_scope", error_description="Reauthorize with ${requiredScope}"`] } } });
       }
+      validateToolInput(args,definition.inputSchema);
+      if(!isObject(args))throw new Error('Invalid arguments.');
       const result = await runTool(env.DB, userId, name, args);
       return response({ jsonrpc: '2.0', id, result: toolResult(result) });
     }

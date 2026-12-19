@@ -16,11 +16,26 @@ All product areas operate on the same account snapshot and the existing Worker/D
 - The platform set must be consistent across domain types, validation, editor, filters, calendar, Kanban, and MCP: Instagram, TikTok, VK, LinkedIn.
 - Main workflow must remain usable without mandatory paid subscriptions or paid API dependencies.
 
-## Planned product areas
+## Shared validation and MCP capabilities (stages 3–4)
+
+- `src/types/postStatus.ts`, platform registry and `src/utils/recordPolicy.ts` define shared statuses, platform/format and schedule invariants, stable IDs and media limits. Import checks unique IDs; `worker/snapshot-policy.ts` enforces changed record fields and canonical references on web CAS, while preserving unchanged legacy data.
+- `src/utils/ideaConversion.ts` creates a stable linked publication atomically with its idea, shared by UI and MCP. Repeating conversion schedules or opens the same ID; a deleted linked post cannot be resurrected.
+- `src/utils/rasterMedia.ts` verifies raster container structure, geometry, canonical Base64 and quotas; shared editor checks actual browser decode. HTTPS references are never fetched by the Worker. New attachments are limited to three per record, 180 KiB each, 512 KiB inline/account.
+- `worker/mcp-schema.ts` validates advertised input schemas. `worker/mcp-idempotency.ts` stores compact fingerprint/ID receipts in the existing account snapshot. Only the server owns the ledger; CAS protects concurrent writes, no silent eviction, fail closed at quota. No duplicate copy of publication content or images, no schema migration.
+- `syncReconcile.ts` protects server ledger and resolves coupled status/schedule and platform/format fields together; canonical references and tombstones are preserved.
+
+## Implemented product areas (stages 5–6, feature branch)
 
 - **Dashboard / Kanban:** a full route-level workspace with draggable task/publication cards, workflow columns, status persistence, and accessible keyboard alternatives.
 - **Content plan / Calendar:** monthly and weekly views, monthly plan creation, publication cards with text/media/platform/date/time/preparation status, and rescheduling by updating the same record.
 - AI-generated plans are optional assistance. The user must retain a manual/free workflow; agents write through the same backend and canonical records.
+
+## Planner implementation
+
+- `src/components/planner/` shares cards, platform badges, scheduling and media editing. `KanbanDashboard` and `CalendarView` are route-level views; both use the same AppContext.
+- `src/types/platforms.ts` defines supported formats. `src/utils/planner.ts` owns dates/status transitions and atomic month approval, reused by UI and Worker. Slots are date + local clock time; occupied slots are skipped. No separate calendar table or schema migration.
+- `src/utils/syncReconcile.ts` merges baseline/local/remote by ID and field; conflicting fields require explicit choice. Account-scoped `pendingSync.ts` preserves uncommitted changes. All writes use revision CAS; existing tombstones and server MCP metadata survive reconciliation.
+- Browser regression runs the production build and real Worker using synthetic accounts and an in-memory SQLite database, not live D1. Production deployment follows a successful main-push quality gate after owner-approved merge, with exact ART identity verified before and after deploy.
 
 ## Runtime architecture
 
@@ -29,7 +44,7 @@ All product areas operate on the same account snapshot and the existing Worker/D
 - **Application state:** `src/context/AppContext.tsx` exposes app data, CRUD operations, authentication, import/export, and sync state.
 - **Local persistence:** `src/utils/storage.ts` stores the browser snapshot in localStorage. `storageSchema.ts` validates imported/loaded data and delegates version upgrades to `src/data/migrations/`.
 - **Remote API:** `worker/index.ts` is a Cloudflare Worker. It provides account registration/login/logout, session validation, snapshot synchronization, MCP credential management, and the MCP HTTP route.
-- **MCP server:** `worker/mcp.ts` implements stateless Streamable HTTP, Bearer-token authentication, per-user tool access, and snapshot compare-and-swap writes. The D1 token table stores only SHA-256 hashes. Tools currently cover overview, post/idea reads, post create/update, and idea creation. Posts support up to three public HTTPS media URLs; the post editor renders previews. Binary upload is not implemented.
+- **MCP server:** `worker/mcp.ts` implements stateless Streamable HTTP, OAuth 2.1 or Bearer-token authentication, per-user tool access, and snapshot compare-and-swap writes. The D1 token table stores only SHA-256 hashes. Tools include profile, overview, post/idea reads and writes, catalog reads, image upload and atomic monthly plan creation. Up to three HTTPS references or bounded raster uploads per post.
 - **Database:** Cloudflare D1, bound as `DB`; schema migrations are in `worker/migrations/`.
 - **Frontend/API routing:** the frontend calls same-origin `/api/*`; Vercel rewrites those requests to the Worker. Vite proxies `/api` to the configured API target during local development.
 - **Quality pipeline:** GitHub Actions installs dependencies, runs `npm test`, and runs the Vite production build.
@@ -97,7 +112,7 @@ Keep business rules in domain utilities rather than embedding them in page compo
 The audit was based on repository source and configuration inspection. The GitHub connector used for this pass can read and write repository files but does not provide a local checkout/runtime for executing the project's test and build commands. Therefore no test or build result is claimed here. CI results should be checked after pushing the branch.
 
 
-## MCP integration (audit branch)
+## MCP integration (historical audit branch; superseded by current implementation)
 
 - Endpoint: `POST /mcp`; transport: Streamable HTTP; JSON response mode; protocol version negotiation currently targets the 2025 MCP protocol versions.
 - Credentials are generated in Settings, scoped to the authenticated user, shown once, revocable, and stored as SHA-256 hashes in `mcp_tokens`.

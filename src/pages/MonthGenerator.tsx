@@ -7,10 +7,12 @@ import { buildPromptForPost } from '../utils/promptBuilder';
 import type { Platform, ContentGoal } from '../types';
 import { goalLabels } from '../utils/contentLabels';
 import { logger } from '../utils/logger';
+import { PLATFORMS } from '../types/platforms';
+import { isClockTime } from '../utils/date';
 import { Sparkles } from 'lucide-react';
 
 const MonthGenerator: React.FC = () => {
-  const { data, deletePosts } = useAppContext();
+  const { data } = useAppContext();
   const navigate = useNavigate();
 
   const currentDate = new Date();
@@ -75,30 +77,13 @@ const MonthGenerator: React.FC = () => {
       return;
     }
 
-    // Check if posts already exist for this month
-    const [year, monthNum] = month.split('-').map(Number);
-    const existingPosts = data.posts.filter((post) => {
-      const postDate = new Date(post.date);
-      return postDate.getFullYear() === year && postDate.getMonth() === monthNum - 1;
-    });
-
-    if (existingPosts.length > 0) {
-      const userChoice = window.prompt(
-        `На ${month} уже есть ${existingPosts.length} постов.\n\nВведите:\n1 - Добавить новые посты\n2 - Заменить весь план\n3 - Отмена`,
-        '1'
-      );
-
-      if (userChoice === '3' || userChoice === null) {
-        setIsGenerating(false);
-        return;
-      }
-
-      if (userChoice === '2') {
-        // User wants to replace - delete existing posts
-        const existingIds = existingPosts.map((p) => p.id);
-        deletePosts(existingIds);
-      }
-      // If userChoice === '1', we just add new posts
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || selectedTimes.some(time => !isClockTime(time))) {
+      alert('Укажите корректный месяц и время публикации');
+      return;
+    }
+    if (new Set(selectedTimes).size !== selectedTimes.length) {
+      alert('Время публикаций не должно повторяться');
+      return;
     }
 
     setIsGenerating(true);
@@ -121,6 +106,7 @@ const MonthGenerator: React.FC = () => {
         rubrics: data.rubrics,
       });
 
+      if (!generatedPosts.length) { setIsGenerating(false); alert('Для выбранного месяца нет подходящих дней'); return; }
       logger.debug('Generated posts count:', generatedPosts.length);
       if (generatedPosts.length > 0) {
         logger.debug('Sample generated post:', generatedPosts[0]);
@@ -144,7 +130,7 @@ const MonthGenerator: React.FC = () => {
 
       // Prepare monthly plan data
       const monthlyPlan = {
-        id: `${month}-${Date.now()}`,
+        id: crypto.randomUUID(),
         month,
         settings: {
           defaultPostsPerWeek: selectedDays.length * selectedTimes.length,
@@ -185,7 +171,7 @@ const MonthGenerator: React.FC = () => {
         </div>
 
         <div className="info-box">
-          План создаётся по выбранным дням недели и каждому указанному времени. Если выбрать 2 времени, в этот день будет 2 публикации.
+          План создаётся по выбранным дням недели и каждому указанному времени. Существующие публикации не удаляются; занятые даты и время пропускаются при сохранении. Если выбрать 2 времени, в этот день будет 2 публикации.
         </div>
 
         <div className="info-box">
@@ -225,22 +211,10 @@ const MonthGenerator: React.FC = () => {
         <div className="form-group">
           <label>Платформы</label>
           <div className="checkbox-group">
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={selectedPlatforms.includes('TikTok')}
-                onChange={() => togglePlatform('TikTok')}
-              />
-              <span>TikTok</span>
-            </label>
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={selectedPlatforms.includes('Instagram')}
-                onChange={() => togglePlatform('Instagram')}
-              />
-              <span>Instagram</span>
-            </label>
+            {PLATFORMS.map(platform => <label className="checkbox-label" key={platform}>
+              <input type="checkbox" checked={selectedPlatforms.includes(platform)} onChange={() => togglePlatform(platform)} />
+              <span>{platform}</span>
+            </label>)}
           </div>
         </div>
 

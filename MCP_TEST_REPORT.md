@@ -119,3 +119,12 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - Fix: successful/valid-error POST completes on ART with HTML 200 and a nonce-bound script initiating a new GET navigation; an escaped fallback link uses the already-validated redirect URI. GET errors retain regular 302. Login CSP remains self-only; completion CSP forbids forms and restricts scripts to the per-response nonce. No credential-bearing POST goes to the external origin.
 - Local Chromium regression PASS: wrong password stays on the login form; successful browser navigation returns state/issuer/code; callback receives GET, zero body bytes, no Referer, and PKCE code exchanges successfully. JavaScript-disabled fallback also passes. Existing OAuth protocol regression PASS. Both tests use synthetic data and in-memory SQLite only. Browser test is now a mandatory CI quality step before Worker deployment. No remote database data or schema changes.
 - CI #218 quality and production Worker deploy: PASS. Version `c8a6f7bc-731b-45c4-8dd4-65dc525ddeac` independently confirmed at 100% traffic; deployment `8050fa70-35e4-4b39-b285-7aaea9d7ddd1`. Exact ART D1 gate before/after, health, OAuth discovery/PKCE metadata and anonymous rejection: PASS. No migration or production test records. Actual ChatGPT client authorization remains pending user retry.
+
+## 2026-12-19 — Stages 3–4: shared records and media (feature branch)
+
+- PASS: `npm run typecheck`, `npm test` (including new model and raster suites), frontend and Worker production builds.
+- PASS: bundled Worker + real SQLite in memory, migrations 0001–0003; 17 tools, two-account isolation, OAuth read-only scope, concurrent idempotent creation, stale revision, repeated edits, conversion, month plan, ledger preservation/forgery rejection, deletion and media policy.
+- PASS: PNG/JPEG/GIF/WebP fixture validation, truncation, CRC, size/geometry/quota, unsafe references and legacy preservation.
+- PASS: Chromium real Worker/SQLite planner round-trip: MCP image upload, decoded editor preview, second browser, MCP read, browser upload; board/calendar conflict, drag/drop and approval regressions. OAuth browser callback with and without JavaScript.
+- PASS: deployment safety gate unit tests (no remote resources accessed).
+- Branch release pending owner merge; no production database access, migrations or deploy in this test run. Server validates containers, not full raster decoding; browser performs decode. Previously evicted legacy idempotency keys cannot be restored.

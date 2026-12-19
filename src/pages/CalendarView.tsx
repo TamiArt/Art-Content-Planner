@@ -1,281 +1,44 @@
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { ChevronLeft, ChevronRight, Plus, LayoutDashboard, Sparkles } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
-import { Link } from 'react-router';
-import PostModal from '../components/PostModal';
-import type { Post, PostStatus } from '../types';
-import { formatDateLocal } from '../utils/date';
-import { goalColors, goalLabels, statusLabels } from '../utils/contentLabels';
-import { logger } from '../utils/logger';
+import type { Platform } from '../types';
+import { addCalendarDays, isCalendarDate, parseCalendarDate, weekStart } from '../utils/date';
+import { shiftPeriod, sortPosts } from '../utils/planner';
+import CalendarGrid from '../components/planner/CalendarGrid';
+import PostCard from '../components/planner/PostCard';
+import ScheduleForm from '../components/planner/ScheduleForm';
+import PlannerFilters from '../components/planner/PlannerFilters';
 
-const CalendarView: React.FC = () => {
-  const { data } = useAppContext();
-  const [view, setView] = useState<'month' | 'week' | 'list' | 'kanban'>('month');
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [selectedPost, setSelectedPost] = useState<Post | null>(null);
-
-  const { posts } = data;
-
-  const renderMonthView = () => {
-    const year = currentMonth.getFullYear();
-    const month = currentMonth.getMonth();
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
-    const startDate = new Date(firstDay);
-    const mondayOffset = (firstDay.getDay() + 6) % 7;
-    startDate.setDate(startDate.getDate() - mondayOffset);
-
-    const days = [];
-    const currentDate = new Date(startDate);
-
-    logger.debug('Calendar Debug:', {
-      totalPosts: posts.length,
-      year,
-      month,
-      samplePostDates: posts.slice(0, 3).map(p => p.date)
-    });
-
-    for (let i = 0; i < 42; i++) {
-      const dateStr = formatDateLocal(currentDate);
-      const dayPosts = posts.filter((p) => p.date === dateStr);
-
-      if (dayPosts.length > 0) {
-        logger.debug(`Found ${dayPosts.length} posts for ${dateStr}`);
-      }
-
-      days.push({
-        date: new Date(currentDate),
-        posts: dayPosts,
-        isCurrentMonth: currentDate.getMonth() === month,
-      });
-      currentDate.setDate(currentDate.getDate() + 1);
-    }
-
-    return (
-      <div className="calendar-month">
-        <div className="calendar-header">
-          {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((day) => (
-            <div key={day} className="calendar-day-name">
-              {day}
-            </div>
-          ))}
-        </div>
-        <div className="calendar-grid">
-          {days.map((day, index) => (
-            <div
-              key={index}
-              className={`calendar-day ${!day.isCurrentMonth ? 'other-month' : ''} ${day.posts.length > 0 ? 'has-posts' : ''}`}
-            >
-              <div className="day-number">{day.date.getDate()}</div>
-              {day.posts.length > 0 && (
-                <div className="day-posts-mini">
-                  {day.posts.map((post) => (
-                    <div
-                      key={post.id}
-                      className="post-mini-card"
-                      style={{ borderLeftColor: goalColors[post.goal] }}
-                      onClick={() => setSelectedPost(post)}
-                    >
-                      <div className="post-mini-time">{post.time}</div>
-                      <div className="post-mini-platform">{post.platform === 'TikTok' ? 'TT' : 'IG'}</div>
-                      <div className="post-mini-topic">{post.topic.substring(0, 20)}...</div>
-                      <span
-                        className="post-mini-goal"
-                        style={{ background: goalColors[post.goal], color: 'white' }}
-                      >
-                        {goalLabels[post.goal]}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+export default function CalendarView() {
+  const {data,updatePost}=useAppContext();
+  const [params]=useSearchParams();
+  const [anchor,setAnchor]=useState(()=>parseCalendarDate(params.get('date')||'')||new Date());
+  const [view,setView]=useState<'month'|'week'|'list'>('month');
+  const [platform,setPlatform]=useState<Platform|'all'>('all');
+  const [search,setSearch]=useState('');
+  const [scheduleId,setScheduleId]=useState<string|null>(null);
+  const posts=useMemo(()=>sortPosts(data.posts.filter(p=>(platform==='all'||p.platform===platform) && [p.topic,p.aiResponse,p.idea].some(s=>s?.toLowerCase().includes(search.trim().toLowerCase())))),[data.posts,platform,search]);
+  const unscheduled=posts.filter(p=>!isCalendarDate(p.date));
+  const title=view==='week'? `${weekStart(anchor).toLocaleDateString('ru-RU')} — ${addCalendarDays(weekStart(anchor),6).toLocaleDateString('ru-RU')}`:anchor.toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+  const card=(p:typeof posts[number])=><PostCard key={p.id} post={p}>
+    {scheduleId===p.id?<ScheduleForm post={p} onSave={patch=>{updatePost(p.id,patch);setScheduleId(null);}} onCancel={()=>setScheduleId(null)}/>:<button className="btn btn-secondary btn-small" onClick={()=>setScheduleId(p.id)}>Дата и время</button>}
+  </PostCard>;
+  return <section className="planner-page">
+    <header className="page-header"><h1>Календарь публикаций</h1><div className="planner-toolbar">
+      <Link to="/dashboard" className="btn btn-secondary"><LayoutDashboard size={18}/>Канбан</Link><Link to="/generate" className="btn btn-secondary"><Sparkles size={18}/>План на месяц</Link><Link to="/posts/new" className="btn btn-primary"><Plus size={18}/>Публикация</Link>
+    </div></header>
+    <div className="planner-toolbar planner-calendar-controls">
+      <div className="planner-toolbar" role="group" aria-label="Режим календаря">
+        {(['month','week','list'] as const).map(v=><button key={v} aria-pressed={view===v} className={`btn ${view===v?'btn-primary':'btn-secondary'}`} onClick={()=>setView(v)}>{{month:'Месяц',week:'Неделя',list:'Список'}[v]}</button>)}
       </div>
-    );
-  };
-
-  const renderWeekView = () => {
-    const today = new Date();
-    const startOfWeek = new Date(today);
-    const mondayOffset = (today.getDay() + 6) % 7;
-    startOfWeek.setDate(today.getDate() - mondayOffset);
-
-    const weekDays = [];
-    for (let i = 0; i < 7; i++) {
-      const date = new Date(startOfWeek);
-      date.setDate(startOfWeek.getDate() + i);
-      const dateStr = formatDateLocal(date);
-      const dayPosts = posts.filter((p) => p.date === dateStr);
-      weekDays.push({ date, posts: dayPosts });
-    }
-
-    return (
-      <div className="calendar-week">
-        {weekDays.map((day, index) => (
-          <div key={index} className="week-day">
-            <div className="week-day-header">
-              <div className="week-day-name">{day.date.toLocaleDateString('ru-RU', { weekday: 'short' })}</div>
-              <div className="week-day-date">{day.date.getDate()}</div>
-            </div>
-            <div className="week-day-posts">
-              {day.posts.length === 0 ? (
-                <p className="no-posts">Нет постов</p>
-              ) : (
-                day.posts.map((post) => (
-                  <div
-                    key={post.id}
-                    className="week-post-card"
-                    style={{ borderLeftColor: goalColors[post.goal] }}
-                    onClick={() => setSelectedPost(post)}
-                  >
-                    <div className="week-post-time">{post.time}</div>
-                    <div className="week-post-header">
-                      <span className={`badge badge-${post.platform.toLowerCase()}`}>{post.platform}</span>
-                      <span className="badge" style={{ background: goalColors[post.goal], color: 'white' }}>
-                        {goalLabels[post.goal]}
-                      </span>
-                    </div>
-                    <h4>{post.topic}</h4>
-                    <p className="week-post-format">{post.format}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  };
-
-  const renderListView = () => {
-    const sortedPosts = [...posts].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-    return (
-      <div className="calendar-list">
-        {sortedPosts.length === 0 ? (
-          <div className="empty-state">
-            <p>Нет постов. Создайте контент-план!</p>
-          </div>
-        ) : (
-          <table className="posts-table">
-            <thead>
-              <tr>
-                <th>Дата</th>
-                <th>Время</th>
-                <th>Платформа</th>
-                <th>Цель</th>
-                <th>Тема</th>
-                <th>Статус</th>
-                <th>Действия</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedPosts.map((post) => (
-                <tr key={post.id} onClick={() => setSelectedPost(post)} className="table-row-clickable">
-                  <td>{new Date(post.date).toLocaleDateString('ru-RU')}</td>
-                  <td>{post.time}</td>
-                  <td>
-                    <span className={`badge badge-${post.platform.toLowerCase()}`}>{post.platform}</span>
-                  </td>
-                  <td>
-                    <span className="badge" style={{ background: goalColors[post.goal], color: 'white' }}>
-                      {goalLabels[post.goal]}
-                    </span>
-                  </td>
-                  <td>{post.topic}</td>
-                  <td>
-                    <span className={`badge badge-${post.status}`}>{post.status}</span>
-                  </td>
-                  <td>
-                    <Link to={`/posts/${post.id}`} className="btn btn-small btn-secondary" onClick={(e) => e.stopPropagation()}>
-                      Открыть
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    );
-  };
-
-  const renderKanbanView = () => {
-    const statuses: PostStatus[] = ['idea', 'prompt-ready', 'text-ready', 'visual-ready', 'scheduled', 'published'];
-    return (
-      <div className="kanban-board">
-        {statuses.map((status) => (
-          <div key={status} className="kanban-column">
-            <h3 className={`column-header status-${status}`}>
-              {statusLabels[status]} <span className="count">{posts.filter((p) => p.status === status).length}</span>
-            </h3>
-            <div className="kanban-cards">
-              {posts
-                .filter((p) => p.status === status)
-                .map((post) => (
-                  <Link key={post.id} to={`/posts/${post.id}`} className="kanban-card">
-                    <div className="card-header">
-                      <span className={`badge badge-${post.platform.toLowerCase()}`}>{post.platform}</span>
-                      <span className="post-date">{new Date(post.date).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })}</span>
-                    </div>
-                    <h4>{post.topic}</h4>
-                    <p className="card-format">{post.format}</p>
-                  </Link>
-                ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  };
-
-  const changeMonth = (direction: number) => {
-    const newMonth = new Date(currentMonth);
-    newMonth.setMonth(newMonth.getMonth() + direction);
-    setCurrentMonth(newMonth);
-  };
-
-  return (
-    <div className="calendar-view">
-      <header className="page-header">
-        <h1>Календарь публикаций</h1>
-        <div className="view-controls">
-          <button className={`btn ${view === 'month' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView('month')}>
-            Месяц
-          </button>
-          <button className={`btn ${view === 'week' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView('week')}>
-            Неделя
-          </button>
-          <button className={`btn ${view === 'list' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView('list')}>
-            Список
-          </button>
-          <button className={`btn ${view === 'kanban' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView('kanban')}>
-            Канбан
-          </button>
-        </div>
-      </header>
-
-      {view === 'month' && (
-        <div className="month-controls">
-          <button className="btn btn-secondary" onClick={() => changeMonth(-1)}>
-            ← Предыдущий
-          </button>
-          <h2>{currentMonth.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</h2>
-          <button className="btn btn-secondary" onClick={() => changeMonth(1)}>
-            Следующий →
-          </button>
-        </div>
-      )}
-
-      {view === 'month' && renderMonthView()}
-      {view === 'week' && renderWeekView()}
-      {view === 'list' && renderListView()}
-      {view === 'kanban' && renderKanbanView()}
-
-      {selectedPost && <PostModal post={selectedPost} onClose={() => setSelectedPost(null)} />}
+      {view!=='list'&&<div className="planner-toolbar planner-period"><button className="btn btn-secondary" aria-label="Предыдущий период" onClick={()=>setAnchor(shiftPeriod(anchor,view,-1))}><ChevronLeft size={18}/></button>
+        <h2>{title}</h2><button className="btn btn-secondary" aria-label="Следующий период" onClick={()=>setAnchor(shiftPeriod(anchor,view,1))}><ChevronRight size={18}/></button><button className="btn btn-secondary" onClick={()=>setAnchor(new Date())}>Сегодня</button></div>}
     </div>
-  );
-};
-
-export default CalendarView;
+    <PlannerFilters platform={platform} search={search} onPlatform={setPlatform} onSearch={setSearch}/>
+    {view==='list'?<div className="planner-post-list">{posts.map(card)}{!posts.length&&<p>Нет публикаций</p>}</div>:<>
+      <CalendarGrid posts={posts} anchor={anchor} mode={view} onUpdate={updatePost}/>
+      <section className="planner-unscheduled"><h2>Без даты · {unscheduled.length}</h2><p className="planner-hint">Перетащите черновик на день календаря или назначьте дату и время.</p><div className="planner-post-list">{unscheduled.map(card)}{!unscheduled.length&&<p>Нет черновиков без даты</p>}</div></section>
+    </>}
+  </section>;
+}

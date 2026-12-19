@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import {
   Home,
+  LayoutDashboard,
   Calendar,
   Sparkles,
   FileText,
@@ -25,10 +26,11 @@ import { useAppContext } from '../context/AppContext';
 const Layout: React.FC = () => {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
-  const { user, syncStatus, logout } = useAppContext();
+  const { user, syncStatus, syncConflict, syncNotice, retrySync, resolveSyncConflict, logout } = useAppContext();
 
   const navItems = [
     { path: '/', label: 'Главная', icon: Home },
+    { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { path: '/generate', label: 'Генератор месяца', icon: Sparkles },
     { path: '/calendar', label: 'Календарь', icon: Calendar },
     { path: '/ideas', label: 'Банк идей', icon: Lightbulb },
@@ -85,6 +87,14 @@ const Layout: React.FC = () => {
       </aside>
 
       <main className="main-content">
+        {user && syncConflict.length > 0 ? <section className="planner-sync-warning" role="alert">
+          <strong>Конфликт синхронизации: {syncConflict.length} совпадающих изменений.</strong>
+          <p>Другие поля будут объединены. Выберите значения для конфликтующих полей; не закрывайте приложение до подтверждения сервером.</p>
+          <div className="planner-toolbar"><button className="btn btn-secondary" onClick={()=>resolveSyncConflict('remote')}>Оставить серверные значения</button><button className="btn btn-primary" onClick={()=>resolveSyncConflict('local')}>Сохранить мои значения</button></div>
+        </section> : user && (syncStatus==='error'||syncStatus==='offline') && <section className="planner-sync-warning" role="alert">
+          <p>Изменения ещё не подтверждены сервером. Не очищайте данные браузера. При необходимости сделайте экспорт резервной копии.</p><button className="btn btn-secondary" onClick={retrySync}>Повторить синхронизацию</button>
+        </section>}
+        {syncNotice&&<p className="planner-sync-warning" role="status">{syncNotice}</p>}
         <Outlet />
       </main>
     </div>

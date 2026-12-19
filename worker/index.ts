@@ -1,5 +1,7 @@
 import { createMcpToken, handleMcpRequest, listMcpTokens, revokeMcpToken } from './mcp';
 import { handleOAuthRequest } from './oauth';
+import { prepareWebSnapshot } from './snapshot-policy';
+import { isRecord } from '../src/utils/recordPolicy';
 
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -242,14 +244,21 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   if (route === 'PUT /api/sync') {
     const body = await readJson(request);
     const data = body.data;
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return json({ error: 'Некорректные данные' }, 400);
+    if (!isRecord(data)) return json({ error: 'Некорректные данные' }, 400);
     const incomingRevision = body.revision;
     if (typeof incomingRevision !== 'number' || !Number.isSafeInteger(incomingRevision) || incomingRevision < 0) {
       return json({ error: 'Некорректная ревизия' }, 400);
     }
+    const existing = await env.DB.prepare('SELECT payload, revision, updated_at FROM user_data WHERE user_id = ?')
+      .bind(user.id).first<SyncRow>();
+    if ((existing?.revision ?? 0) !== incomingRevision) return json({ error: 'Данные изменились на другом устройстве', revision: existing?.revision ?? 0 }, 409);
+    const previous = existing ? JSON.parse(existing.payload) : {};
+    let next: Record<string, unknown>;
+    try { next = prepareWebSnapshot(data, previous); }
+    catch (error) { return json({ error: error instanceof Error ? error.message : 'Некорректные данные' }, 400); }
     const revision = incomingRevision + 1;
     const updatedAt = new Date().toISOString();
-    const payload = JSON.stringify(data);
+    const payload = JSON.stringify(next);
     if (payload.length > MAX_BODY_CHARS) return json({ error: 'Данные слишком велики' }, 413);
 
     // One conditional write, not a read followed by an unconditional overwrite.

@@ -13,6 +13,7 @@ import type {
   Rubric,
 } from '../types';
 import { formatDateLocal } from './date';
+import { formatsFor, isPlatformFormat } from '../types/platforms';
 import { logger } from './logger';
 
 // Helper to generate unique ID
@@ -358,7 +359,7 @@ export interface MonthGeneratorParams {
 export const generateMonthPlan = (params: MonthGeneratorParams): Post[] => {
   const { month, settings, paintings = [], services = [], contentBalance, rubrics = [] } = params;
   const { defaultDays, defaultTimes, defaultPlatforms, defaultGoals } = settings;
-  const weightedGoals = buildWeightedGoals(contentBalance);
+  const weightedGoals = buildWeightedGoals(contentBalance).filter(goal=>defaultGoals.includes(goal));
   const goalRotation = weightedGoals.length > 0 ? weightedGoals : defaultGoals;
   const topicRules = [...buildRubricTopicRules(rubrics), ...TOPIC_RULES];
 
@@ -420,35 +421,17 @@ export const generateMonthPlan = (params: MonthGeneratorParams): Post[] => {
         ? catalogSources[postIndex % catalogSources.length]
         : undefined;
 
+      const platform = defaultPlatforms[postIndex % defaultPlatforms.length];
       const compatibleTopics = topicRules.filter(
-        (rule) => rule.funnelStages.includes(funnelStage) && rule.platforms.some((platform) => defaultPlatforms.includes(platform))
+        (rule) => rule.funnelStages.includes(funnelStage) && rule.platforms.includes(platform)
       );
       const funnelTopics = topicRules.filter((rule) => rule.funnelStages.includes(funnelStage));
       const suitableTopics = compatibleTopics.length > 0 ? compatibleTopics : funnelTopics.length > 0 ? funnelTopics : topicRules;
       const topicRule = source ? undefined : selectTopicRuleWithGuard(suitableTopics, guard);
 
-      const sourcePlatforms = source?.preferredPlatforms.filter((platform) => defaultPlatforms.includes(platform)) || [];
-      const matchingPlatforms = topicRule?.platforms.filter((platform) => defaultPlatforms.includes(platform)) || [];
-      const platform = source
-        ? selectRandom(sourcePlatforms.length > 0 ? sourcePlatforms : defaultPlatforms)
-        : selectRandom(matchingPlatforms.length > 0 ? matchingPlatforms : topicRule!.platforms);
-
-      const sourceFormats = source?.preferredFormats.filter((format) =>
-        platform === 'TikTok' ? format.startsWith('TikTok') : format.startsWith('Instagram')
-      ) || [];
-      const platformFormats = topicRule?.formats.filter((format) =>
-        platform === 'TikTok' ? format.startsWith('TikTok') : format.startsWith('Instagram')
-      ) || [];
+      const preferredFormats = (source?.preferredFormats || topicRule!.formats).filter((format) => isPlatformFormat(platform, format));
       const format = selectRandomWithGuard(
-        source
-          ? sourceFormats.length > 0
-            ? sourceFormats
-            : source.preferredFormats
-          : platformFormats.length > 0
-            ? platformFormats
-            : topicRule!.formats,
-        guard,
-        'format'
+        preferredFormats.length > 0 ? preferredFormats : [...formatsFor(platform)], guard, 'format'
       );
 
       const hookTypes = source ? (source.type === 'painting' ? ['question', 'before-after', 'personal-story'] as HookType[] : ['how-to', 'question', 'process'] as HookType[]) : topicRule!.hookTypes;

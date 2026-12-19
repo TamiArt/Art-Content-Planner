@@ -1,0 +1,132 @@
+// Real Worker + actual schema on a synthetic in-memory SQLite database. Never production.
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
+const compiled=await build({entryPoints:['worker/index.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].contents).toString('base64'));
+const sql=new DatabaseSync(':memory:');
+for(const name of ['0001_initial.sql','0002_mcp_tokens.sql','0003_mcp_oauth.sql'])sql.exec(await readFile(new URL('../worker/migrations/'+name,import.meta.url),'utf8'));
+const DB={prepare(query){let args=[];return {bind(...v){args=v;return this;},async first(){return sql.prepare(query).get(...args)??null;},async run(){return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}};},async all(){return {results:sql.prepare(query).all(...args)};}};}};
+const origin='https://planner.example';
+const env={DB,APP_ENV:'test',APP_ORIGIN:origin,AUTH_SECRET:'test-only-secret'};
+const request=(path,method,body,headers={})=>worker.fetch(new Request(origin+path,{method,headers:{'Content-Type':'application/json',...headers},...(body!==undefined?{body:JSON.stringify(body)}:{})}),env);
+async function account(email){
+  const res=await request('/api/auth/register','POST',{email,password:'synthetic-test-password'});
+  assert.equal(res.status,201);
+  const cookie=res.headers.get('set-cookie').split(';')[0];
+  const user=(await res.json()).user;
+  const put=(revision,data)=>request('/api/sync','PUT',{revision,data},{Cookie:cookie});
+  const load=async()=>(await request('/api/sync','GET',undefined,{Cookie:cookie})).json();
+  assert.equal((await put(0,{posts:[],ideas:[],monthlyPlans:[]})).status,200);
+  const token=async()=>{const response=await request('/api/mcp/tokens','POST',{label:'test'},{Cookie:cookie});assert.equal(response.status,201);return (await response.json()).token.token;};
+  return {user,put,load,token};
+}
+const a=await account('a@example.invalid'),b=await account('b@example.invalid');
+let token=await a.token();
+const btoken=await b.token();
+const call=async(name,args={},error=false,who=token)=>{
+  const response=await request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},{Authorization:'Bearer '+who,Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'});
+  assert.equal(response.status,200);
+  const result=(await response.json()).result;
+  if(error){assert.equal(result.isError,true,JSON.stringify(result));return result.content[0].text;}
+  assert.ok(!result.isError,JSON.stringify(result));return result.structuredContent;
+};
+const input={topic:'Canonical Instagram post',caption:'First caption',platform:'Instagram',date:'2027-01-03',time:'13:00',status:'text-ready'};
+const created=await call('create_post',input);
+const id=created.post.id;
+const retry=await call('create_post',input);
+assert.equal(retry.post.id,id);assert.equal(retry.revision,created.revision);assert.equal(retry.replayed,true);
+const second=await call('create_post',{...input,idempotency_key:'intentional-second-post'});
+assert.notEqual(second.post.id,id);
+assert.equal((await call('list_posts',{query:'canonical',limit:1,offset:1})).result.length,1);
+assert.equal((await call('list_posts',{query:'missing'})).result.length,0);
+assert.match(await call('list_posts',{status:['idea']},true),/status/);
+assert.match(await call('list_posts',{offset:-1},true),/offset/);
+assert.match(await call('get_post',{post_id:id},true,btoken),/not found/i);
+const read=await call('get_post',{post_id:id});
+assert.equal(read.post.id,id);
+const edit={post_id:id,updates:{caption:'Changed caption',platform:'VK'},expected_revision:read.revision,idempotency_key:'edit-once-001'};
+const edited=await call('update_post',edit);assert.equal(edited.post.format,'VK Post');assert.equal(edited.post.status,'text-ready');
+await call('update_post',{post_id:id,updates:{caption:'Newer caption'}});
+const replay=await call('update_post',edit);assert.equal(replay.post.aiResponse,'Newer caption');assert.equal(replay.replayed,true);
+assert.match(await call('update_post',{...edit,updates:{caption:'Different'}},true),/IDEMPOTENCY_KEY_REUSED/);
+assert.match(await call('update_post',{post_id:id,updates:{caption:'stale'},expected_revision:read.revision},true),/REVISION_CONFLICT/);
+assert.match(await call('update_post',{post_id:id,updates:{status:['scheduled']}},true),/status/);
+assert.match(await call('update_post',{post_id:id,updates:{format:'Instagram Post'}},true),/format/);
+// Actual raster integrity, MIME spoof, direct bypass, attachment deduplication, shared read.
+const png='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8AARGDiPwMAHfAD/aAzCYkAAAAASUVORK5CYII=';
+const inline='data:image/png;base64,'+png;
+const upload={target_type:'post',target_id:id,mime_type:'image/png',image_base64:png,idempotency_key:'upload-one-001'};
+assert.match(await call('create_post',{topic:'Bypass',media_urls:[inline]},true),/HTTPS/);
+assert.match(await call('update_post',{post_id:id,updates:{media_urls:[inline]}},true),/HTTPS/);
+assert.match(await call('upload_image',{...upload,image_base64:Buffer.from('89504e470d0a1a0a00000000','hex').toString('base64'),idempotency_key:'bad-image-001'},true),/raster|Base64/);
+assert.match(await call('upload_image',{...upload,mime_type:'image/jpeg',idempotency_key:'spoofed-image-001'},true),/raster/);
+assert.match(await call('upload_image',upload,true,btoken),/not found/i);
+const image=await call('upload_image',upload);
+const same=await call('upload_image',upload);assert.equal(image.revision,same.revision);assert.equal(same.duplicate,true);
+assert.deepEqual((await call('get_post',{post_id:id})).post.mediaUrls,[inline]);
+await call('update_post',{post_id:id,updates:{media_urls:[]}});
+const removed=await call('upload_image',upload);assert.equal(removed.removed,true);assert.deepEqual((await call('get_post',{post_id:id})).post.mediaUrls,[]);
+const idea=await call('create_idea',{title:'One idea',description:'Linked post',platform:'LinkedIn',planned_date:'2027-01-08',planned_time:'17:00'});
+const ideaId=idea.idea.id;
+assert.equal((await call('create_idea',{title:'One idea',description:'Linked post',platform:'LinkedIn',planned_date:'2027-01-08',planned_time:'17:00'})).idea.id,ideaId);
+assert.equal((await call('get_idea',{idea_id:ideaId})).idea.format,'LinkedIn Post');
+assert.match(await call('update_idea',{idea_id:ideaId,updates:{title:'bad'}},true,btoken),/not found/i);
+await call('update_idea',{idea_id:ideaId,updates:{description:'Updated idea'}});
+const linked=await call('convert_idea_to_post',{idea_id:ideaId,intent:'draft'});
+const scheduled=await call('convert_idea_to_post',{idea_id:ideaId,intent:'scheduled'});
+assert.equal(linked.post.id,scheduled.post.id);assert.equal(scheduled.post.status,'scheduled');assert.equal(scheduled.created,false);
+assert.equal((await call('get_idea',{idea_id:ideaId})).idea.convertedToPostId,linked.post.id);
+assert.equal((await call('list_ideas',{query:'updated',converted:true})).result.length,1);
+const month=await call('create_monthly_plan',{month:'2027-02',idempotency_key:'month-test-001',posts:[{topic:'Month post',platform:'TikTok',date:'2027-02-01',time:'12:00'}]});
+assert.deepEqual((await call('list_monthly_plans',{month:'2027-02'})).result[0].postIds,month.post_ids);
+// Old clients and import must not forge/remove the server-owned ledger.
+let snapshot=await a.load();
+const oldLedger=snapshot.data.mcpIdempotency;
+const forged=structuredClone(snapshot.data);forged.mcpIdempotency={forged:{fingerprint:'bad',result:{}}};
+assert.equal((await a.put(snapshot.revision,forged)).status,200);
+assert.deepEqual((await a.load()).data.mcpIdempotency,oldLedger);
+snapshot=await a.load();let malformed=structuredClone(snapshot.data);
+malformed.posts.push({...malformed.posts[0]});
+assert.equal((await a.put(snapshot.revision,malformed)).status,400);
+malformed=structuredClone(snapshot.data);malformed.posts[0].format='TikTok Video';
+assert.equal((await a.put(snapshot.revision,malformed)).status,400);
+malformed=structuredClone(snapshot.data);malformed.posts[0].mediaUrls=['data:image/png;base64,AAAA'];
+assert.equal((await a.put(snapshot.revision,malformed)).status,400);
+assert.equal((await a.load()).revision,snapshot.revision);
+// Simulate a long history in the test DB; a new write must not evict the original request.
+const seeded=structuredClone(snapshot.data);
+for(let n=0;n<250;n++)seeded.mcpIdempotency['old:'+n]={fingerprint:'synthetic',result:{post:{id,topic:'old copy'}}};
+sql.prepare('UPDATE user_data SET payload=? WHERE user_id=?').run(JSON.stringify(seeded),a.user.id);
+token=await a.token(); // new credential avoids deliberately hitting the per-token rate limit
+await call('create_post',{topic:'After 250 entries'});
+const after=await a.load();
+assert.ok(Object.keys(after.data.mcpIdempotency).length>250);
+assert.equal(after.data.mcpIdempotency['old:0'].result.post_id,id);
+assert.equal(after.data.mcpIdempotency['old:0'].result.post,undefined);
+assert.equal((await call('create_post',input)).post.id,id);
+// Simultaneous calls race through real SQLite CAS, one canonical ID survives.
+const parallelArgs={topic:'Concurrent once',idempotency_key:'concurrent-create-001'};
+await Promise.allSettled([call('create_post',parallelArgs),call('create_post',parallelArgs)]);
+const parallel=await call('create_post',parallelArgs);
+assert.equal((await call('list_posts',{query:'Concurrent once'})).result.length,1);
+assert.equal((await call('get_post',{post_id:parallel.post.id})).post.id,parallel.post.id);
+// Real OAuth access checks: read-only token sees records but cannot use any new writer.
+const stamp=new Date().toISOString(),access='acp_at_synthetic-readonly';
+const accessHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(access))).toString('hex');
+sql.prepare("INSERT INTO oauth_clients(client_id,client_name,registration_source_hash,redirect_uris,grant_types,response_types,created_at) VALUES(?,?,?,?,?,?,?)").run('synthetic-client','Test','hash','[]','[]','[]',stamp);
+sql.prepare("INSERT INTO oauth_access_tokens(token_hash,user_id,client_id,resource,scope,expires_at,created_at,family_id) VALUES(?,?,?,?,?,?,?,?)").run(accessHash,a.user.id,'synthetic-client',origin+'/mcp','planner:read',Date.now()+60000,stamp,'synthetic-family');
+assert.equal((await call('get_post',{post_id:id},false,access)).post.id,id);
+assert.match(await call('update_idea',{idea_id:ideaId,updates:{title:'Forbidden'}},true,access),/Missing required scope/);
+assert.match(await call('convert_idea_to_post',{idea_id:ideaId,intent:'draft'},true,access),/Missing required scope/);
+assert.match(await call('upload_image',upload,true,access),/Missing required scope/);
+// Deletion/reset cannot resurrect an idempotently created post or its linked idea.
+const latest=await a.load();const deleted=structuredClone(latest.data);deleted.posts=deleted.posts.filter(p=>p.id!==id&&p.id!==linked.post.id);
+deleted.__syncDeleted={posts:[id,linked.post.id]};delete deleted.mcpIdempotency;
+assert.equal((await a.put(latest.revision,deleted)).status,200);
+assert.match(await call('create_post',input,true),/IDEMPOTENCY_TARGET_REMOVED/);
+assert.match(await call('convert_idea_to_post',{idea_id:ideaId,intent:'draft'},true),/удалён/);
+assert.equal((await call('list_posts',{},false,btoken)).result.length,0);
+sql.close();
+console.log('Stage 3–4 actual Worker / SQLite: canonical reads, pagination, retries, stale updates, safe images, conversions, server-owned compact ledger and isolation PASS');

@@ -4,7 +4,8 @@ import { useAppContext } from '../context/AppContext';
 import { buildPromptForPost, copyToClipboard } from '../utils/promptBuilder';
 import { generateSEOKeysForPost } from '../utils/seoKeywords';
 import type { Post } from '../types';
-import { goalColors, goalLabels } from '../utils/contentLabels';
+import { displayDate, isCalendarDate } from '../utils/date';
+import { goalColors, goalLabels, statusLabels } from '../utils/contentLabels';
 import { Copy, Check, Edit, Trash2, RefreshCw, Calendar as CalendarIcon, X } from 'lucide-react';
 
 interface PostModalProps {
@@ -91,7 +92,7 @@ const PostModal: React.FC<PostModalProps> = ({ post, onClose }) => {
             <div className="info-item">
               <label>Дата и время</label>
               <div className="info-value">
-                {new Date(post.date).toLocaleDateString('ru-RU')} в {post.time}
+                {displayDate(post.date)} {isCalendarDate(post.date) ? 'в ' + post.time : ''}
               </div>
             </div>
 
@@ -119,7 +120,7 @@ const PostModal: React.FC<PostModalProps> = ({ post, onClose }) => {
             <div className="info-item">
               <label>Статус</label>
               <div className="info-value">
-                <span className={`badge badge-${post.status}`}>{post.status}</span>
+                <span className={`badge badge-${post.status}`}>{statusLabels[post.status]}</span>
               </div>
             </div>
 

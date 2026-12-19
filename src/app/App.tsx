@@ -4,6 +4,7 @@ import { AppProvider } from '../context/AppContext';
 import { router } from './routes';
 import { registerServiceWorker } from '../utils/registerSW';
 import '../styles/main.css';
+import '../styles/planner.css';
 import '../styles/auth.css';
 import AuthScreen from '../components/AuthScreen';
 import { useAppContext } from '../context/AppContext';
