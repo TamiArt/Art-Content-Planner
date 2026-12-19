@@ -1,8 +1,8 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest verified deployment commit:** 9eb479b642a82066654e5bac39f2d68d8f5e501f (CI #216, 2026-12-19)  
-**GitHub Actions:** PASS — [run #214](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50128509069), including typecheck, regression tests, Vite build, minified Cloudflare Worker bundle build and artifact upload.  
+**Latest verified deployment commit:** 5c0c9bce9c07654bc1451a3faa984a82aacad6ce (CI #218, 2026-12-19)  
+**GitHub Actions:** PASS — [run #218](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50466445880), including typecheck, regression tests, Chromium browser OAuth test, frontend and Worker builds, verified deployment and post-deploy smoke.  
 **Runtime:** Node.js 22
 
 ## Implemented
@@ -118,3 +118,4 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - User observed Chromium CSP `form-action 'self'` rejecting the post-login 302 to ChatGPT. Reproduced the exact CSP violation on the previous Worker handler using a synthetic account and two loopback origins.
 - Fix: successful/valid-error POST completes on ART with HTML 200 and a nonce-bound script initiating a new GET navigation; an escaped fallback link uses the already-validated redirect URI. GET errors retain regular 302. Login CSP remains self-only; completion CSP forbids forms and restricts scripts to the per-response nonce. No credential-bearing POST goes to the external origin.
 - Local Chromium regression PASS: wrong password stays on the login form; successful browser navigation returns state/issuer/code; callback receives GET, zero body bytes, no Referer, and PKCE code exchanges successfully. JavaScript-disabled fallback also passes. Existing OAuth protocol regression PASS. Both tests use synthetic data and in-memory SQLite only. Browser test is now a mandatory CI quality step before Worker deployment. No remote database data or schema changes.
+- CI #218 quality and production Worker deploy: PASS. Version `c8a6f7bc-731b-45c4-8dd4-65dc525ddeac` independently confirmed at 100% traffic; deployment `8050fa70-35e4-4b39-b285-7aaea9d7ddd1`. Exact ART D1 gate before/after, health, OAuth discovery/PKCE metadata and anonymous rejection: PASS. No migration or production test records. Actual ChatGPT client authorization remains pending user retry.
