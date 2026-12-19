@@ -1,7 +1,7 @@
 # MCP capabilities — Stage 3 test report
 
 **Branch:** feat/mcp-capabilities-image-idempotency  
-**Latest verified deployment commit:** fd6f2b2f6f27095b2b69ddf73c2aa8baa90d40b1  
+**Latest verified deployment commit:** 9eb479b642a82066654e5bac39f2d68d8f5e501f (CI #216, 2026-12-19)  
 **GitHub Actions:** PASS — [run #214](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50128509069), including typecheck, regression tests, Vite build, minified Cloudflare Worker bundle build and artifact upload.  
 **Runtime:** Node.js 22
 
@@ -67,7 +67,7 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 **Stage 3 code implementation and CI: PASS.**  
 **Production MCP server release: PASS** for the tested protocol and operations. Real external client integration remains pending.
 
-## Stage 4 — ChatGPT OAuth authorization (implementation complete; release pending)
+## Stage 4 — ChatGPT OAuth authorization (implementation and deployment complete; client acceptance pending)
 
 ### Implemented in the branch
 
@@ -104,3 +104,11 @@ The MCP regression suite covers protocol initialization, discovery of all eleven
 - Separate client-level acceptance (ChatGPT, Gemini CLI, Claude Code, Manus), browser editor preview, load/rate-limit production tests and dependency audit remain open. No claim of actual external client connection.
 - Added automated target verification, atomic web-sync CAS, default OAuth scope regression; check the next CI run for those changes.
 - Runs #215 and #216: quality PASS, including four offline deployment gate tests and Worker snapshot CAS race test. #215 first deployment checkout failed on GitHub network access; retry and #216 stopped before deploy at Cloudflare D1 metadata HTTP 401 / code 10000. Last active version confirmed unchanged. Requires ART deployment token D1 metadata-read permission; re-run #216 after token update. Vercel proxy unauthenticated HTTP 401 observed.
+
+## 2026-12-19 — Protected deployment acceptance
+
+- [GitHub Actions #216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840), deployment job 155707228057: PASS after the owner granted Account → D1 → Read. Quality suite remained green; only the failed deployment job was rerun.
+- Exact target verification before and after deployment: PASS, `art-content-planner-api` / `DB` / `art-content-planner-db` / `841f3c34-3c3e-4dab-87b8-adb1f4e88983`.
+- Active production Worker version `7b61977d-9a09-498f-b569-741963ab52ab` (100% traffic) independently confirmed via the exact Cloudflare Worker API. Deployment ID `2e14eb39-9199-4ef0-8aab-5a097e64ef85`.
+- Live health, OAuth discovery, PKCE metadata, anonymous MCP HTTP 401: PASS. Previous authenticated two-account protocol smoke remains the 2026-12-18 evidence; no new production test records were needed for the deployment smoke.
+- No migration, cross-project resource access, or changes to main. Deployment permission blocker closed. Real external client sign-in, UI media preview and dependency advisory triage remain open.

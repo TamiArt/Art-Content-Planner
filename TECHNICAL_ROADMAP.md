@@ -2,16 +2,16 @@
 
 > Актуальный план разработки Art Content Planner. Обновлять после каждого завершённого этапа. Не переписывать историю выполненных работ: менять статусы и добавлять новые пункты, сохраняя журнал.
 
-## Текущее состояние (2026-12-18)
+## Текущее состояние (2026-12-19)
 
 - Рабочая ветка: `feat/mcp-capabilities-image-idempotency`; `main` не изменять.
-- GitHub Actions [#214](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50128509069): повторный deployment после добавления секретов успешен; quality зелёный. Worker version `d9044a94-3a90-4723-8b37-01f632e160f5` активирована на 100%.
+- GitHub Actions [#216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840): quality PASS, повторный deployment 2026-12-19 PASS. Worker version `7b61977d-9a09-498f-b569-741963ab52ab` активирована на 100%, подтверждено независимой проверкой Cloudflare API.
 - D1: `art-content-planner-db`, ID `841f3c34-3c3e-4dab-87b8-adb1f4e88983`, binding `DB`; проверено через API точного Worker. Миграции 0001–0003 применены ранее; повторно не применять.
 - MCP Streamable HTTP + OAuth 2.1 (DCR, PKCE S256, refresh rotation, revoke) и legacy Bearer. 11 tools, небольшие raster image uploads и idempotency keys; одна каноническая запись и общий snapshot.
 - Production smoke 2026-12-18: health, discovery/challenge, DCR, login/consent, PKCE, код и replay, initialize, 11 tools, создание/редактирование, image upload, deduplication, общий snapshot, изоляция двух тестовых аккаунтов, refresh/replay и revoke — PASS. OAuth-токены отозваны, тестовые сессии завершены; тестовые аккаунты оставлены изолированными.
 - Действующий URL указан в [MCP_CONNECTOR.md](./MCP_CONNECTOR.md). Реальные подключения Gemini CLI, Claude Code, Manus и ChatGPT в пользовательских клиентах всё ещё не подтверждены; протокольный тест не заменяет клиентский E2E.
-- Финальные исправления (fail-closed CI gate, атомарный web-sync CAS, default OAuth scope) прошли quality в [#215](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50377646444) и [#216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840). Новый deploy остановлен до публикации: `ART D1 metadata: HTTP 401`, Cloudflare `10000`. Существующий Worker не изменён.
-- Блокер: владелец должен добавить Account → D1 → Read к API-токену ART, сохранить/обновить GitHub secret `CLOUDFLARE_API_TOKEN` при смене значения и повторить только failed deployment job #216. Не ослаблять gate, не выполнять миграции. После успеха подтвердить новую активную версию и post-deploy smoke.
+- Финальные исправления (fail-closed CI gate, атомарный web-sync CAS, default OAuth scope) прошли quality в #215 и #216; опубликованы в production 2026-12-19. Проверки точного D1 до и после deploy, health, OAuth discovery/PKCE metadata и отказ анонимного MCP — PASS.
+- Блокер D1 permissions устранён владельцем: Account → D1 → Read. Gate не ослаблялся; повторена только failed deployment job #216. Новые миграции не выполнялись.
 - Следующий продуктовый этап: единая модель данных (этап 4), затем Kanban Dashboard и календарь; до выпуска проверить оставшиеся клиентские сценарии и dependency advisories.
 
 ## Цель
@@ -92,7 +92,7 @@
 
 - [x] Проверены точный Worker, активная версия, URL и D1 binding через Cloudflare API.
 - [x] Миграции 0001–0003 уже применены к проверенной ART D1; не повторять.
-- [x] Worker развернут после успешного CI #214; точный D1 ID/binding подтверждён.
+- [x] Worker развёрнут после успешного CI #214 и #216 (2026-12-19), точный D1 ID/binding проверен до и после deploy; post-deploy OAuth smoke PASS.
 - [x] Production health/discovery/initialize/tools/list/read/write/revoke проверены синтетическими аккаунтами; rate-limit проверен regression tests, нагрузочный production тест не выполнялся.
 - [x] Два синтетических аккаунта: чужие публикации не читаются и не изменяются через MCP.
 - [x] Vercel `/api/auth/me` проксируется и возвращает ожидаемый 401 без сессии; визуальный Settings UI с реальным пользовательским аккаунтом ещё не проверен.
@@ -226,3 +226,4 @@
 - 2026-12-18 — добавлены fail-closed CI gate, read-only post-deployment smoke, regression tests для gate, атомарный CAS для PUT /api/sync и сохранение scope по умолчанию в OAuth consent. Не изменялась схема D1. Проверка нового коммита и итоговой версии — отдельный шаг.
 
 - 2026-12-18 — CI #215: typecheck, gate tests, MCP/OAuth tests, новый CAS regression и обе сборки PASS; первый deployment checkout failed из-за сети, повторный остановлен gate. CI #216: quality PASS, deployment fail-closed на ART D1 metadata HTTP 401 (10000), Wrangler не запущен; активная версия d9044a94-3a90-4723-8b37-01f632e160f5 подтверждена. Нужно D1 Read в токене ART; затем повторить #216. Vercel API anonymous proxy 401 подтверждён.
+- 2026-12-19 — владелец добавил D1 Read; повторный deployment job [#216](https://github.com/TamiArt/Art-Content-Planner/actions/runs/50378140840) (155707228057) PASS. Активная версия `7b61977d-9a09-498f-b569-741963ab52ab` на 100% трафика (Cloudflare deployment `2e14eb39-9199-4ef0-8aab-5a097e64ef85`). Fail-closed gate перед deploy и после него PASS; health, OAuth discovery, PKCE metadata, анонимный MCP 401 PASS. API точного Worker независимо подтвердил binding `DB` → `841f3c34-3c3e-4dab-87b8-adb1f4e88983`. Никаких миграций, других проектов или force push. Реальные внешние клиенты и браузерная проверка пользовательского UI остаются открытыми.
