@@ -1,3 +1,4 @@
+import '../styles/post-editor.css';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Copy, Check, Layers, Trash2 } from 'lucide-react';
@@ -324,8 +325,9 @@ function PostEditor() {
       </header>
 
       <div className="editor-layout">
-        <section className="card">
+        <section className="card post-editor-basic">
           <h2>Основная информация</h2>
+          <div className="post-editor-fields">
 
           <div className="form-group">
             <label htmlFor="post-date">Дата публикации</label>
@@ -406,7 +408,7 @@ function PostEditor() {
             </select>
           </div>
 
-          <div className="form-group">
+          <div className="form-group post-editor-wide">
             <label htmlFor="post-topic">Тема</label>
             <input
               id="post-topic"
@@ -416,7 +418,7 @@ function PostEditor() {
             />
           </div>
 
-          <div className="form-group">
+          <div className="form-group post-editor-wide">
             <label htmlFor="post-idea">Идея</label>
             <textarea
               id="post-idea"
@@ -427,7 +429,7 @@ function PostEditor() {
             />
           </div>
 
-          <div className="form-group">
+          <div className="form-group post-editor-wide">
             <label htmlFor="post-cta">Call-to-Action</label>
             <input
               id="post-cta"
@@ -438,6 +440,10 @@ function PostEditor() {
             />
           </div>
 
+          </div>
+          <details className="post-editor-details">
+            <summary>Хуки, первые кадры, SEO и заметки</summary>
+            <div className="post-editor-detail-body">
           <div className="form-group">
             <label htmlFor="first-frame">
               Контроль первых кадров для Reels/TikTok
@@ -547,10 +553,14 @@ function PostEditor() {
               placeholder="Любые заметки по посту"
             />
           </div>
+        </div>
+          </details>
         </section>
 
         <section className="card">
-          <h2>Промпт для ИИ</h2>
+          <details className="post-editor-details">
+            <summary>Промпт для ИИ</summary>
+            <div className="post-editor-detail-body">
 
           <button
             type="button"
@@ -585,13 +595,16 @@ function PostEditor() {
               </button>
             </>
           )}
+        </div>
+          </details>
         </section>
 
-        <section className="card">
+        <section className="card post-editor-content">
           <h2>Контент</h2>
 
           <PostMediaEditor onBusyChange={setMediaBusy} images={formData.mediaUrls || []} otherImages={[...data.posts.filter(p=>p.id!==formData.id).flatMap(p=>p.mediaUrls||[]),...data.ideas.flatMap(i=>i.images||[])]} onChange={images=>handleChange('mediaUrls',images)}/>
 
+          <div className="post-editor-content-fields">
           <div className="form-group">
             <label htmlFor="visual-scenario">Визуальный сценарий</label>
             <textarea
@@ -618,7 +631,7 @@ function PostEditor() {
             />
           </div>
 
-          <div className="form-group">
+          <div className="form-group post-editor-wide">
             <label htmlFor="ai-response">Ответ ИИ / готовый текст</label>
             <textarea
               id="ai-response"
@@ -629,7 +642,7 @@ function PostEditor() {
             />
           </div>
 
-          <div className="form-group">
+          <div className="form-group post-editor-wide">
             <label htmlFor="hashtags">Хэштеги, максимум 5</label>
             <input
               id="hashtags"
@@ -641,6 +654,7 @@ function PostEditor() {
               placeholder="#хэштег1, #хэштег2, #хэштег3, #хэштег4, #хэштег5"
             />
           </div>
+        </div>
         </section>
 
         <section className="card">
